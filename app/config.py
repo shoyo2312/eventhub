@@ -27,5 +27,15 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     mail_from: str = "EventHub <no-reply@eventhub.local>"
 
+    # SePay (docs.sepay.vn). An empty webhook secret rejects every webhook.
+    sepay_webhook_secret: str = ""
+    # Empty: reconciliation cannot ask SePay, so overdue payments are only extended, then expired.
+    sepay_api_token: str = ""
+    sepay_api_url: str = "https://my.sepay.vn/userapi"
+    # The bank account customers transfer to. bank_code is a vietqr.app bank code or short name.
+    bank_code: str = "MBBank"
+    bank_account_number: str = ""
+    bank_account_name: str = "EVENTHUB"
+
 
 settings = Settings()

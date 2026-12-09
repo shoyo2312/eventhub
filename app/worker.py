@@ -1,15 +1,18 @@
 """Background jobs, run as their own process: `uv run python -m app.worker`.
 
-Every job is a conditional UPDATE, so running several workers at once is safe.
+Every job uses conditional UPDATEs or SKIP LOCKED, so running several workers at once is safe.
 """
 
 import asyncio
 import logging
+import time
 
 from app.booking.router import EXPIRE_BATCH, expire_holds
 from app.db import SessionLocal
+from app.payments.router import reconcile_payments
+from app.ticketing.router import process_outbox
 
-INTERVAL_SECONDS = 10  # US-13: seats return within 60 seconds of expiry
+TICK_SECONDS = 2
 
 log = logging.getLogger("eventhub.worker")
 
@@ -25,15 +28,28 @@ async def release_expired_holds() -> int:
             return total
 
 
+# (job, seconds between runs)
+JOBS = [
+    (process_outbox, TICK_SECONDS),  # US-24: tickets a few seconds after payment
+    (release_expired_holds, 10),  # US-13: seats back within 60 seconds of expiry
+    (reconcile_payments, 60),  # US-23: every minute
+]
+
+
 async def main() -> None:
+    next_run = [0.0] * len(JOBS)
     while True:
-        try:
-            if n := await release_expired_holds():
-                log.info("expired %d holds", n)
-        except Exception:
-            # A database blip must not kill the loop; the next tick retries.
-            log.exception("releasing expired holds failed")
-        await asyncio.sleep(INTERVAL_SECONDS)
+        for i, (job, every) in enumerate(JOBS):
+            if time.monotonic() < next_run[i]:
+                continue
+            next_run[i] = time.monotonic() + every
+            try:
+                if n := await job():
+                    log.info("%s: %d", job.__name__, n)
+            except Exception:
+                # A database or SePay blip must not kill the loop; the next run retries.
+                log.exception("%s failed", job.__name__)
+        await asyncio.sleep(TICK_SECONDS)
 
 
 if __name__ == "__main__":

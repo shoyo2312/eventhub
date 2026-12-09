@@ -1,10 +1,10 @@
-"""Admin endpoints for phase B: event review (US-04), venues (US-03), roles (US-06)."""
+"""Admin: event review (US-04), venues (US-03), roles (US-06), flagged payments (US-22)."""
 
 import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, insert, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,8 +13,8 @@ from app.auth.security import require_role
 from app.catalog.router import EventOut, VenueOut, venues_out
 from app.db import get_session
 from app.errors import invalid_state, not_found
-from app.models import Event, Seat, User, Venue
-from app.schemas import Page, decode_cursor, encode_cursor
+from app.models import Event, Order, PaymentEvent, Seat, User, Venue
+from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_role("admin"))])
 
@@ -143,3 +143,145 @@ async def set_role(
         raise not_found("User")
     await session.commit()
     return user
+
+
+# ---------- flagged orders and payments (US-22) ----------
+
+FLAGGED_ORDERS = ("NEEDS_REVIEW", "NEEDS_REFUND")
+FLAGGED_PAYMENTS = ("UNMATCHED", "DUPLICATE_PAYMENT")
+
+
+class NoteIn(BaseModel):
+    note: str = Field(min_length=1, max_length=1000)
+
+
+class AdminOrderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    show_id: uuid.UUID
+    status: str
+    total: int
+    payment_reference: str
+    resolution_note: str | None
+    created_at: LocalDatetime
+    paid_at: LocalDatetime | None
+
+
+class AdminPaymentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    provider_transaction_id: str
+    order_id: uuid.UUID | None
+    amount: int
+    transfer_content: str
+    outcome: str | None
+    received_at: LocalDatetime
+    resolved_at: LocalDatetime | None
+    resolution_note: str | None
+
+
+@router.get("/orders", response_model=Page[AdminOrderOut])
+async def flagged_orders(
+    status: Literal["NEEDS_REVIEW", "NEEDS_REFUND"] | None = None,
+    limit: int = Query(default=20, ge=1, le=50),
+    cursor: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> Page[AdminOrderOut]:
+    stmt = (
+        select(Order)
+        .where(Order.status.in_((status,) if status else FLAGGED_ORDERS))
+        .order_by(Order.created_at, Order.id)  # oldest first
+        .limit(limit + 1)
+    )
+    if cursor is not None:
+        stmt = stmt.where(tuple_(Order.created_at, Order.id) > tuple_(*decode_cursor(cursor)))
+    orders = (await session.scalars(stmt)).all()
+    last = orders[limit - 1] if len(orders) > limit else None
+    return Page(
+        items=[AdminOrderOut.model_validate(o) for o in orders[:limit]],
+        next_cursor=last and encode_cursor(last.created_at, last.id),
+    )
+
+
+async def _close_order(
+    session: AsyncSession, order_id: uuid.UUID, note: str, allowed: tuple[str, ...], to: str
+) -> Order:
+    order = await session.scalar(
+        update(Order)
+        .where(Order.id == order_id, Order.status.in_(allowed))
+        .values(status=to, resolution_note=note)
+        .returning(Order)
+    )
+    if order is None:
+        if await session.get(Order, order_id) is None:
+            raise not_found("Order")
+        raise invalid_state(f"Only {' or '.join(allowed)} orders can be marked {to}.")
+    await session.commit()
+    return order
+
+
+@router.post("/orders/{order_id}/refund", response_model=AdminOrderOut)
+async def refund_order(
+    order_id: uuid.UUID, body: NoteIn, session: AsyncSession = Depends(get_session)
+) -> Order:
+    return await _close_order(session, order_id, body.note, FLAGGED_ORDERS, "REFUNDED")
+
+
+@router.post("/orders/{order_id}/resolve", response_model=AdminOrderOut)
+async def resolve_order(
+    order_id: uuid.UUID, body: NoteIn, session: AsyncSession = Depends(get_session)
+) -> Order:
+    return await _close_order(session, order_id, body.note, ("NEEDS_REVIEW",), "RESOLVED")
+
+
+@router.get("/payments", response_model=Page[AdminPaymentOut])
+async def payments(
+    flagged: bool = True,
+    limit: int = Query(default=20, ge=1, le=50),
+    cursor: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> Page[AdminPaymentOut]:
+    stmt = (
+        select(PaymentEvent)
+        .order_by(PaymentEvent.received_at, PaymentEvent.id)  # oldest first
+        .limit(limit + 1)
+    )
+    if flagged:
+        stmt = stmt.where(
+            PaymentEvent.outcome.in_(FLAGGED_PAYMENTS), PaymentEvent.resolved_at.is_(None)
+        )
+    if cursor is not None:
+        stmt = stmt.where(
+            tuple_(PaymentEvent.received_at, PaymentEvent.id) > tuple_(*decode_cursor(cursor))
+        )
+    events = (await session.scalars(stmt)).all()
+    last = events[limit - 1] if len(events) > limit else None
+    return Page(
+        items=[AdminPaymentOut.model_validate(e) for e in events[:limit]],
+        next_cursor=last and encode_cursor(last.received_at, last.id),
+    )
+
+
+@router.post("/payments/{payment_id}/resolve", response_model=AdminPaymentOut)
+async def resolve_payment(
+    payment_id: uuid.UUID, body: NoteIn, session: AsyncSession = Depends(get_session)
+) -> PaymentEvent:
+    event = await session.scalar(
+        update(PaymentEvent)
+        .where(
+            PaymentEvent.id == payment_id,
+            PaymentEvent.outcome.in_(FLAGGED_PAYMENTS),
+            PaymentEvent.resolved_at.is_(None),
+        )
+        .values(resolved_at=func.now(), resolution_note=body.note)
+        .returning(PaymentEvent)
+    )
+    if event is None:
+        if await session.get(PaymentEvent, payment_id) is None:
+            raise not_found("Payment")
+        raise invalid_state("Only unresolved flagged payments can be resolved.")
+    await session.commit()
+    return event

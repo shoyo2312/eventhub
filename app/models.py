@@ -235,8 +235,12 @@ class HoldSeat(Base):
     hold_id: Mapped[uuid.UUID] = mapped_column(_fk("holds.id"), primary_key=True)
     show_id: Mapped[uuid.UUID]
     seat_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    # Category price frozen at checkout (US-20). Tickets copy it, so a price change between
+    # checkout and payment cannot make the tickets disagree with the order total.
+    price: Mapped[int | None] = mapped_column(BigInteger)
 
     __table_args__ = (
+        CheckConstraint("price IS NULL OR price > 0", name="price"),
         ForeignKeyConstraint(
             ["show_id", "seat_id"],
             ["show_seats.show_id", "show_seats.seat_id"],

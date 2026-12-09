@@ -10,6 +10,7 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "pyjwt>=2.15.1",
     "redis>=8.2.0",
+    "segno>=1.6.6",
     "sqlalchemy[asyncio]>=2.1.10",
 ]
 
@@ -18,6 +19,7 @@ dev = [
     "httpx>=0.29.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
 ]
 
@@ -41,3 +43,8 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
+
+[tool.coverage.run]
+# SQLAlchemy's async engine runs code in greenlets; without this, coverage misses those lines.
+concurrency = ["greenlet", "thread"]
+source = ["app"]
