@@ -32,7 +32,7 @@ select = ["E", "F", "I", "UP", "B", "ASYNC"]
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI's dependency markers are meant to be called in argument defaults.
 extend-immutable-calls = [
-    "fastapi.Depends", "fastapi.File", "fastapi.Query", "app.auth.security.require_role",
+    "fastapi.Depends", "fastapi.File", "fastapi.Header", "fastapi.Query", "app.auth.security.require_role",
 ]
 
 [tool.pytest.ini_options]
