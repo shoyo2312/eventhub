@@ -12,6 +12,7 @@ os.environ["DATABASE_URL"] = os.environ.get(
 )
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="eventhub-uploads-")
 os.environ["SMTP_HOST"] = ""
+os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-that-is-long-enough")
 
 import asyncpg  # noqa: E402
 import pytest  # noqa: E402

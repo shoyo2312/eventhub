@@ -100,7 +100,9 @@ async def _review(session: AsyncSession, event_id: uuid.UUID, **values) -> Event
 
 @router.post("/events/{event_id}/approve", response_model=EventOut)
 async def approve(event_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> Event:
-    return await _review(session, event_id, status="PUBLISHED", published_at=func.now())
+    return await _review(
+        session, event_id, status="PUBLISHED", published_at=func.now(), reject_reason=None
+    )
 
 
 @router.post("/events/{event_id}/reject", response_model=EventOut)

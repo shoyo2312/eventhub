@@ -19,7 +19,8 @@ import app.models  # noqa: E402,F401  registers every table on Base.metadata
 from app.config import settings  # noqa: E402
 from app.db import Base  # noqa: E402
 
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# ConfigParser treats % as interpolation; percent-encoded passwords need it escaped.
+config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
 target_metadata = Base.metadata
 
 

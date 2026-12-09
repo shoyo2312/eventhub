@@ -45,17 +45,16 @@ def _unauthenticated() -> AppError:
 async def get_optional_user(
     token: str | None = Depends(oauth2_scheme), session: AsyncSession = Depends(get_session)
 ) -> User | None:
+    """The caller, or None when there is no usable token. Public endpoints treat a stale
+    token as anonymous; get_current_user turns None into 401."""
     if token is None:
         return None
     try:
         user_id = uuid.UUID(jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])["sub"])
-    except (jwt.PyJWTError, KeyError, ValueError) as exc:
-        raise _unauthenticated() from exc
+    except (jwt.PyJWTError, KeyError, ValueError):
+        return None
     # Role is read from the database on every request, so a role change applies immediately.
-    user = await session.get(User, user_id)
-    if user is None:
-        raise _unauthenticated()
-    return user
+    return await session.get(User, user_id)
 
 
 async def get_current_user(user: User | None = Depends(get_optional_user)) -> User:

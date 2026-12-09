@@ -1,5 +1,6 @@
 from zoneinfo import ZoneInfo
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOCAL_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -11,7 +12,8 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://eventhub:eventhub@localhost:5432/eventhub"
     redis_url: str = "redis://localhost:6379/0"
 
-    jwt_secret: str = "dev-only-insecure-jwt-secret-set-JWT_SECRET-in-prod"
+    # No default: a secret published in the repo would let anyone sign admin tokens.
+    jwt_secret: str = Field(min_length=32)
     jwt_expires_seconds: int = 3600
 
     # Used to build password reset links and poster URLs.

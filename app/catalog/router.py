@@ -29,7 +29,6 @@ from app.db import get_session
 from app.errors import AppError, forbidden, invalid_state, not_found, validation_error
 from app.models import (
     Event,
-    Hold,
     Order,
     Seat,
     Show,
@@ -296,8 +295,11 @@ async def get_event(
     session: AsyncSession = Depends(get_session),
 ) -> EventDetail:
     event = await session.get(Event, event_id)
-    is_owner = event is not None and user is not None and user.id == event.organizer_id
-    if event is None or (event.status != "PUBLISHED" and not is_owner):
+    # Admins see unpublished events too, so they can check shows and prices before approving.
+    can_see_draft = user is not None and (
+        user.role == "admin" or (event is not None and user.id == event.organizer_id)
+    )
+    if event is None or (event.status != "PUBLISHED" and not can_see_draft):
         raise not_found("Event")
     shows = await session.scalars(
         select(Show).where(Show.event_id == event.id).order_by(Show.starts_at, Show.id)
@@ -437,6 +439,9 @@ async def upload_poster(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     event = await _owned_event(session, event_id, user)
+    # A new poster must go through review again, like any other edit (US-04).
+    if event.status not in EDITABLE:
+        raise invalid_state("The poster can only be changed while the event is DRAFT or REJECTED.")
     data = await file.read(MAX_POSTER_BYTES + 1)
     if len(data) > MAX_POSTER_BYTES:
         raise AppError(422, "FILE_TOO_LARGE", "Poster must be 5 MB or smaller.")
@@ -449,6 +454,7 @@ async def upload_poster(
     path.parent.mkdir(parents=True, exist_ok=True)
     await run_in_threadpool(path.write_bytes, data)
     event.poster_url = f"{settings.public_base_url}/uploads/posters/{name}"
+    event.status = "DRAFT"
     await session.commit()
     return {"poster_url": event.poster_url}
 
@@ -555,19 +561,20 @@ async def delete_show(
     user: User = Depends(organizer),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
-    await _owned_show(session, show_id, user)
+    show = await _owned_show(session, show_id, user)
     paid = exists().where(Order.show_id == show_id, Order.status == "PAID")
     if await session.scalar(select(paid)):
         raise AppError(409, "SHOW_HAS_SALES", "This show has paid orders and cannot be deleted.")
-    if await session.scalar(select(exists().where(Hold.show_id == show_id))):
-        raise invalid_state("This show has booking history and cannot be deleted.")
-    try:
-        await session.execute(delete(ShowSeat).where(ShowSeat.show_id == show_id))
-        await session.execute(delete(TicketCategory).where(TicketCategory.show_id == show_id))
-        await session.execute(delete(Show).where(Show.id == show_id))
-        await session.commit()
-    except IntegrityError as exc:  # a hold was created between the check and the delete
-        raise invalid_state("This show has booking history and cannot be deleted.") from exc
+    # Same rule as adding a show. Holds need a PUBLISHED event and PUBLISHED is final,
+    # so a show that passes this check has no booking history.
+    event = await session.get(Event, show.event_id)
+    if event.status not in EDITABLE:
+        raise invalid_state("Shows can only be deleted while the event is DRAFT or REJECTED.")
+    await session.execute(delete(ShowSeat).where(ShowSeat.show_id == show_id))
+    await session.execute(delete(TicketCategory).where(TicketCategory.show_id == show_id))
+    await session.execute(delete(Show).where(Show.id == show_id))
+    event.status = "DRAFT"  # deleting a show of a REJECTED event is an edit (US-04)
+    await session.commit()
     return Response(status_code=204)
 
 

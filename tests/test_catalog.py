@@ -159,9 +159,21 @@ async def test_reject_then_edit_goes_back_to_draft(client, make_user):
     event_id, _ = await make_event(client, org_h, venue["id"])
     await client.post(f"/events/{event_id}/submit", headers=org_h)
 
-    # Only DRAFT/REJECTED can be edited.
+    # Only DRAFT/REJECTED can be edited, and that includes the poster.
     r = await client.patch(f"/events/{event_id}", json={"title": "New"}, headers=org_h)
     assert r.status_code == 409
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
+    r = await client.post(
+        f"/events/{event_id}/poster", files={"file": ("p.png", png, "image/png")}, headers=org_h
+    )
+    assert r.json()["error"]["code"] == "INVALID_STATE"
+
+    # The admin can check shows and prices before deciding; other users cannot.
+    r = await client.get(f"/events/{event_id}", headers=admin_h)
+    assert r.status_code == 200
+    assert r.json()["shows"][0]["categories"]
+    _, customer_h = await make_user()
+    assert (await client.get(f"/events/{event_id}", headers=customer_h)).status_code == 404
 
     r = await client.post(f"/admin/events/{event_id}/reject", json={}, headers=admin_h)
     assert r.status_code == 422
@@ -179,6 +191,15 @@ async def test_reject_then_edit_goes_back_to_draft(client, make_user):
     r = await client.post(f"/admin/events/{event_id}/approve", headers=admin_h)
     assert r.status_code == 409
     assert r.json()["error"]["code"] == "INVALID_STATE"
+
+    # Once approved, the old rejection note is gone from the public page.
+    await publish(client, event_id, org_h, admin_h)
+    r = await client.get(f"/events/{event_id}")
+    assert r.json()["status"] == "PUBLISHED"
+    assert r.json()["reject_reason"] is None
+    # A stale token on a public endpoint is treated as anonymous, not 401.
+    r = await client.get(f"/events/{event_id}", headers={"Authorization": "Bearer expired"})
+    assert r.status_code == 200
 
 
 async def test_list_shows_filters_and_paginates(client, make_user):
@@ -293,7 +314,11 @@ async def test_show_with_sales_cannot_be_deleted_and_revenue_keeps_paid_price(cl
     r = await client.delete(f"/shows/{sold['id']}", headers=org_h)
     assert r.status_code == 409
     assert r.json()["error"]["code"] == "SHOW_HAS_SALES"
-    assert (await client.delete(f"/shows/{empty['id']}", headers=org_h)).status_code == 204
+    # Shows of a published event cannot be deleted even without sales.
+    r = await client.delete(f"/shows/{empty['id']}", headers=org_h)
+    assert r.json()["error"]["code"] == "INVALID_STATE"
+    _, [draft_show, _] = await make_event(client, org_h, venue["id"], days=(10, 20))
+    assert (await client.delete(f"/shows/{draft_show['id']}", headers=org_h)).status_code == 204
 
     # A later price change does not rewrite revenue already earned.
     for category in sold["categories"]:
