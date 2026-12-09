@@ -4,24 +4,11 @@ import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pytest
 from sqlalchemy import insert, select, update
 
 from app.db import SessionLocal
 from app.models import Hold, HoldSeat, ShowSeat
 from app.worker import release_expired_holds
-from tests.test_catalog import make_event, make_venue, publish
-
-
-@pytest.fixture
-async def show(client, make_user) -> str:
-    """A published show with 9 seats: A-1-1..3 and A-2-1..2 are VIP, B-1-1..4 Standard."""
-    _, admin_h = await make_user("admin")
-    _, org_h = await make_user("organizer")
-    venue = await make_venue(client, admin_h)
-    event_id, [show] = await make_event(client, org_h, venue["id"])
-    await publish(client, event_id, org_h, admin_h)
-    return show["id"]
 
 
 async def seat_map(client, show_id) -> list[dict]:

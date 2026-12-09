@@ -13,6 +13,8 @@ os.environ["DATABASE_URL"] = os.environ.get(
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="eventhub-uploads-")
 os.environ["SMTP_HOST"] = ""
 os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-that-is-long-enough")
+os.environ["SEPAY_WEBHOOK_SECRET"] = "test-webhook-secret"
+os.environ["SEPAY_API_TOKEN"] = ""  # tests never call SePay; they replace find_transfers
 
 import asyncpg  # noqa: E402
 import pytest  # noqa: E402
@@ -82,3 +84,21 @@ def make_user():
         return user, {"Authorization": f"Bearer {create_access_token(user.id)}"}
 
     return _make
+
+
+@pytest.fixture
+async def published(client, make_user) -> dict:
+    """A published show with 9 seats: A-1-1..3 and A-2-1..2 are VIP, B-1-1..4 Standard."""
+    from tests.test_catalog import make_event, make_venue, publish
+
+    _, admin_h = await make_user("admin")
+    _, org_h = await make_user("organizer")
+    venue = await make_venue(client, admin_h)
+    event_id, [show] = await make_event(client, org_h, venue["id"])
+    await publish(client, event_id, org_h, admin_h)
+    return {"show_id": show["id"], "organizer": org_h, "admin": admin_h}
+
+
+@pytest.fixture
+async def show(published) -> str:
+    return published["show_id"]
