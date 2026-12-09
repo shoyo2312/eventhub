@@ -184,13 +184,14 @@ UNIQUE (`user_id`, `idempotency_key`). A retried request finds the existing hold
 
 ### 3.10 `hold_seats`
 
-The seats a hold asked for. Written once when the hold is created and never changed.
+The seats a hold asked for. Written when the hold is created. Only `price` is filled in later, once, at checkout.
 
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `hold_id` | `uuid` | NOT NULL, FK → `holds` | Part of the primary key |
 | `show_id` | `uuid` | NOT NULL | |
 | `seat_id` | `uuid` | NOT NULL | Part of the primary key |
+| `price` | `bigint` | NULL, CHECK `price IS NULL OR price > 0` | The category price at checkout (US-20). The order total is the sum, and each ticket copies it, so a price change between checkout and payment cannot make them disagree |
 
 - PRIMARY KEY (`hold_id`, `seat_id`).
 - FOREIGN KEY (`show_id`, `seat_id`) → `show_seats`.
