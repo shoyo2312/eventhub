@@ -5,7 +5,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import func, insert, select, tuple_, update
+from sqlalchemy import BigInteger, func, insert, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import UserOut
@@ -156,17 +156,35 @@ class NoteIn(BaseModel):
 
 
 class AdminOrderOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
     user_id: uuid.UUID
     show_id: uuid.UUID
     status: str
     total: int
+    amount_received: int  # every transfer recorded against the order: what a refund returns
     payment_reference: str
     resolution_note: str | None
     created_at: LocalDatetime
     paid_at: LocalDatetime | None
+
+
+async def _orders_out(session: AsyncSession, orders: list[Order]) -> list[AdminOrderOut]:
+    received = dict(
+        (
+            await session.execute(
+                select(PaymentEvent.order_id, func.sum(PaymentEvent.amount).cast(BigInteger))
+                .where(PaymentEvent.order_id.in_([o.id for o in orders]))
+                .group_by(PaymentEvent.order_id)
+            )
+        ).all()
+    )
+    fields = AdminOrderOut.model_fields.keys() - {"amount_received"}
+    return [
+        AdminOrderOut.model_validate(
+            {f: getattr(o, f) for f in fields} | {"amount_received": received.get(o.id, 0)}
+        )
+        for o in orders
+    ]
 
 
 class AdminPaymentOut(BaseModel):
@@ -201,14 +219,14 @@ async def flagged_orders(
     orders = (await session.scalars(stmt)).all()
     last = orders[limit - 1] if len(orders) > limit else None
     return Page(
-        items=[AdminOrderOut.model_validate(o) for o in orders[:limit]],
+        items=await _orders_out(session, orders[:limit]),
         next_cursor=last and encode_cursor(last.created_at, last.id),
     )
 
 
 async def _close_order(
     session: AsyncSession, order_id: uuid.UUID, note: str, allowed: tuple[str, ...], to: str
-) -> Order:
+) -> AdminOrderOut:
     order = await session.scalar(
         update(Order)
         .where(Order.id == order_id, Order.status.in_(allowed))
@@ -219,21 +237,22 @@ async def _close_order(
         if await session.get(Order, order_id) is None:
             raise not_found("Order")
         raise invalid_state(f"Only {' or '.join(allowed)} orders can be marked {to}.")
+    [out] = await _orders_out(session, [order])
     await session.commit()
-    return order
+    return out
 
 
 @router.post("/orders/{order_id}/refund", response_model=AdminOrderOut)
 async def refund_order(
     order_id: uuid.UUID, body: NoteIn, session: AsyncSession = Depends(get_session)
-) -> Order:
+) -> AdminOrderOut:
     return await _close_order(session, order_id, body.note, FLAGGED_ORDERS, "REFUNDED")
 
 
 @router.post("/orders/{order_id}/resolve", response_model=AdminOrderOut)
 async def resolve_order(
     order_id: uuid.UUID, body: NoteIn, session: AsyncSession = Depends(get_session)
-) -> Order:
+) -> AdminOrderOut:
     return await _close_order(session, order_id, body.note, ("NEEDS_REVIEW",), "RESOLVED")
 
 

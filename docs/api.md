@@ -502,7 +502,7 @@ Called by SePay when money arrives in the linked bank account. Not called by cli
 | `GET /admin/events?status=PENDING_REVIEW` | Review queue, oldest first |
 | `POST /admin/events/{event_id}/approve` | `PENDING_REVIEW → PUBLISHED` |
 | `POST /admin/events/{event_id}/reject` | `PENDING_REVIEW → REJECTED`. Body `{ "reason": "..." }`, required |
-| `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND` |
+| `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. Each order carries `amount_received`, the sum of the transfers recorded against it, which is what a refund returns |
 | `POST /admin/orders/{order_id}/refund` | `NEEDS_REVIEW` or `NEEDS_REFUND → REFUNDED`. Body `{ "note": "..." }` |
 | `POST /admin/orders/{order_id}/resolve` | `NEEDS_REVIEW → RESOLVED`. Body `{ "note": "..." }` |
 | `GET /admin/payments?flagged=true` | Unresolved `UNMATCHED` and `DUPLICATE_PAYMENT` payments |

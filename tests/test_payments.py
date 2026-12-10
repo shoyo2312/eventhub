@@ -205,10 +205,12 @@ async def test_wrong_amount_is_flagged_and_admin_refunds(client, make_user, publ
 
     flagged = (await client.get("/admin/orders", headers=admin_h)).json()["items"]
     assert [o["id"] for o in flagged] == [order["id"]]
+    assert flagged[0]["amount_received"] == 1_000  # what the refund returns, not the total
     assert (await client.get("/admin/orders", headers=h)).status_code == 403
     url = f"/admin/orders/{order['id']}/refund"
     r = await client.post(url, json={"note": "Returned 1,000 VND"}, headers=admin_h)
     assert r.json()["status"] == "REFUNDED"
+    assert r.json()["amount_received"] == 1_000
     assert r.json()["resolution_note"] == "Returned 1,000 VND"
     r = await client.post(url, json={"note": "again"}, headers=admin_h)
     assert r.json()["error"]["code"] == "INVALID_STATE"
