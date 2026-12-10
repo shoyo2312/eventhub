@@ -10,6 +10,10 @@ from pathlib import Path
 os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+asyncpg://eventhub:eventhub@localhost:5432/eventhub_test"
 )
+# Its own Redis database, flushed after every test.
+os.environ["REDIS_URL"] = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
+# Most tests read seat maps right after changing them; test_queue.py turns caching on.
+os.environ["CACHE_TTL_SECONDS"] = "0"
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="eventhub-uploads-")
 os.environ["SMTP_HOST"] = ""
 os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-that-is-long-enough")
@@ -25,7 +29,7 @@ from sqlalchemy import make_url, text  # noqa: E402
 
 from app.auth.security import create_access_token, hash_password  # noqa: E402
 from app.config import settings  # noqa: E402
-from app.db import Base, SessionLocal, engine  # noqa: E402
+from app.db import Base, SessionLocal, engine, redis_client  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import User  # noqa: E402
 
@@ -59,6 +63,7 @@ async def _clean_tables(database):
     tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
     async with engine.begin() as conn:
         await conn.execute(text(f"TRUNCATE {tables} CASCADE"))
+    await redis_client.flushdb()
 
 
 @pytest.fixture

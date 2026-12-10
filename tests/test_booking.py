@@ -184,8 +184,9 @@ async def test_expired_holds_are_released(client, make_user, show):
     assert await release_expired_holds() == 0
 
 
-async def test_only_one_of_100_concurrent_holds_wins(client, make_user, show):
+async def test_only_one_of_100_concurrent_holds_wins(client, make_user, show, monkeypatch):
     """flows.md section 6: 100 customers, one seat, 50 rounds, exactly one winner each time."""
+    monkeypatch.setattr("app.booking.router.HOLDS_PER_MINUTE", 1000)  # 50 holds each
     users = [(await make_user())[1] for _ in range(100)]
     seat = (await seat_map(client, show))[0]["seat_id"]
     for _ in range(50):
