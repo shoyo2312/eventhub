@@ -2,10 +2,16 @@
 
 import re
 
+import pytest
+from httpx import ASGITransport, AsyncClient
+from pydantic import ValidationError
 from sqlalchemy import update
 
 from app.auth import router as auth_router
+from app.catalog import router as catalog_router
+from app.config import Settings
 from app.db import SessionLocal
+from app.main import app
 from app.models import PasswordResetToken
 from tests.conftest import PASSWORD
 
@@ -139,3 +145,24 @@ async def test_health(client):
     r = await client.get("http://test/health/ready")
     assert r.status_code == 200
     assert r.json()["checks"] == {"database": "ok", "redis": "ok"}
+
+
+async def test_unexpected_error_uses_the_error_body(make_user, monkeypatch):
+    async def broken(*args):
+        raise RuntimeError("database exploded")
+
+    monkeypatch.setattr(catalog_router, "venues_out", broken)
+    _, org_h = await make_user("organizer")
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test/api/v1") as client:
+        r = await client.get("/venues", headers=org_h)
+    assert r.status_code == 500
+    assert r.json()["error"]["code"] == "INTERNAL_ERROR"
+    assert "exploded" not in r.text
+
+
+def test_production_requires_payment_settings():
+    base = {"jwt_secret": "x" * 32, "app_env": "production", "_env_file": None}
+    with pytest.raises(ValidationError, match="SEPAY_API_TOKEN"):
+        Settings(**base, sepay_webhook_secret="s", bank_account_number="1")
+    Settings(**base, sepay_webhook_secret="s", sepay_api_token="t", bank_account_number="1")

@@ -27,7 +27,7 @@ from app.auth.security import require_role
 from app.booking.router import TICKET_LIMIT, lock_customer_show
 from app.config import LOCAL_TZ, settings
 from app.db import SessionLocal, get_session
-from app.errors import AppError, not_found, validation_error
+from app.errors import AppError, idempotency_key_reused, not_found, validation_error
 from app.models import Hold, HoldSeat, Order, Outbox, PaymentEvent, ShowSeat, User
 from app.schemas import LocalDatetime
 from app.ticketing.router import TicketOut, order_tickets
@@ -182,6 +182,8 @@ async def create_order(
                 session.add(order)
             break
         except IntegrityError as exc:
+            if "idempotency_key" in str(exc.orig):  # same key, another hold, same moment
+                raise idempotency_key_reused() from exc
             if "payment_reference" not in str(exc.orig):
                 raise
     else:
@@ -412,18 +414,20 @@ async def reconcile_payments() -> int:
     if not due:
         return 0
     # One API call per run for all overdue orders (SePay allows 2 calls per second).
-    by_reference: dict[str, dict] = {}
+    by_reference: dict[str, list[dict]] = {}
     for t in await find_transfers(min(d.created_at for d in due)):
         amount_in = Decimal(str(t.get("amount_in") or 0))
         match = _REF_RE.search(str(t.get("transaction_content") or "").upper())
         if amount_in > 0 and match:
-            by_reference.setdefault(match.group(), t)
+            by_reference.setdefault(match.group(), []).append(t)
 
     for order_id, reference, _, hold_id in due:
         async with SessionLocal() as session:
-            if (t := by_reference.get(reference)) is not None:
-                amount = int(Decimal(str(t["amount_in"])))
-                await record_payment(session, str(t["id"]), amount, t["transaction_content"], t)
+            if transfers := by_reference.get(reference):
+                # Each is recorded like a webhook: the first pays, extras are flagged.
+                for t in transfers:
+                    amount = int(Decimal(str(t["amount_in"])))
+                    await record_payment(session, str(t["id"]), amount, t["transaction_content"], t)
             else:
                 extended = await session.scalar(
                     update(Hold)

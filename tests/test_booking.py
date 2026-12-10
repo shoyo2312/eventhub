@@ -172,6 +172,7 @@ async def test_expired_holds_are_released(client, make_user, show):
 
     paying = (await hold(client, b_h, show, seats[2:3])).json()["id"]
     await _set_hold(second, expires_at=_past())
+    assert (await client.get(f"/holds/{second}", headers=a_h)).json()["status"] == "EXPIRED"
     await _set_hold(paying, status="PAYING", expires_at=_past())
 
     assert await release_expired_holds() == 1

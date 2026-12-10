@@ -38,6 +38,13 @@ def validation_error(message: str, fields: list[dict[str, Any]] | None = None) -
     return AppError(422, "VALIDATION_ERROR", message, {"fields": fields or []})
 
 
+def idempotency_key_reused() -> AppError:
+    return validation_error(
+        "This Idempotency-Key was already used for a different request.",
+        [{"loc": ["header", "Idempotency-Key"], "message": "already used"}],
+    )
+
+
 def _body(code: str, message: str, details: dict[str, Any] | None = None) -> dict:
     error: dict[str, Any] = {"code": code, "message": message}
     if details is not None:
@@ -62,3 +69,9 @@ def install(app: FastAPI) -> None:
         return JSONResponse(
             _body(code, str(exc.detail)), status_code=exc.status_code, headers=exc.headers
         )
+
+    @app.exception_handler(Exception)
+    async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
+        # Starlette still re-raises afterwards, so the server logs the traceback.
+        body = _body("INTERNAL_ERROR", "Something went wrong on our side. Please try again.")
+        return JSONResponse(body, status_code=500)

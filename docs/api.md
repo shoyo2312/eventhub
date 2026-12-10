@@ -61,6 +61,7 @@ Every error uses the same body:
 | 422 | `FILE_TOO_LARGE` | Poster is over 5 MB |
 | 422 | `INVALID_RESET_TOKEN` | Password reset token is wrong, expired or already used |
 | 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait |
+| 500 | `INTERNAL_ERROR` | Unexpected server error. Safe to retry with the same `Idempotency-Key` |
 | 503 | `SERVICE_UNAVAILABLE` | A dependency is down, or the server is shedding load |
 
 **403 or 404:** reading another user's private resource (an order, a hold, a ticket) returns 404, so the API does not confirm that it exists. Changing a resource the caller can see but does not own (for example another organizer's published event) returns 403.

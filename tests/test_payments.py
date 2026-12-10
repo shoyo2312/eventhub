@@ -412,3 +412,47 @@ async def test_check_in(client, make_user, published, monkeypatch):
     assert (await scan("no-such-code")).status_code == 404
     assert (await scan(first["code"], other_org_h)).status_code == 403
     assert (await scan(first["code"], h)).status_code == 403
+
+
+async def test_reconciliation_records_every_transfer(client, make_user, show, monkeypatch):
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+    await overdue(order["hold_id"])
+
+    async def paid_twice(since):
+        content = f"{order['payment']['reference']} ck"
+        return [
+            {"id": "t1", "amount_in": f"{order['total']}.00", "transaction_content": content},
+            {"id": "t2", "amount_in": f"{order['total']}.00", "transaction_content": content},
+        ]
+
+    monkeypatch.setattr(payments, "find_transfers", paid_twice)
+    await payments.reconcile_payments()
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PAID"
+    outcomes = await db(select(func.array_agg(PaymentEvent.outcome)))
+    assert sorted(outcomes) == ["CONFIRMED", "DUPLICATE_PAYMENT"]
+
+
+async def test_reused_idempotency_key_is_never_a_500(client, make_user, published):
+    """The same key sent at the same moment for two shows races on the unique constraint."""
+    from tests.test_catalog import make_event, make_venue
+
+    _, h = await make_user()
+    org_h, admin_h = published["organizer"], published["admin"]
+    venue = await make_venue(client, admin_h, name="Second Hall")
+    event_id, [other] = await make_event(client, org_h, venue["id"])
+    await publish(client, event_id, org_h, admin_h)
+    shows = [published["show_id"], other["id"]]
+    seats = [(await seat_map(client, s))[0]["seat_id"] for s in shows]
+
+    for round_ in range(5):
+        key = f"same-{round_}"
+        results = await asyncio.gather(
+            *(hold(client, h, s, [seat], key=key) for s, seat in zip(shows, seats, strict=True))
+        )
+        codes = sorted(r.status_code for r in results)
+        assert codes in ([201, 201], [201, 422]), codes  # 201 twice: the replay won the race
+        for r in results:
+            if r.status_code == 201:
+                await client.delete(f"/holds/{r.json()['id']}", headers=h)

@@ -6,11 +6,18 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Depends, Header, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, func, insert, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_current_user, require_role
 from app.db import get_session
-from app.errors import AppError, invalid_state, not_found, validation_error
+from app.errors import (
+    AppError,
+    idempotency_key_reused,
+    invalid_state,
+    not_found,
+    validation_error,
+)
 from app.models import Event, Hold, HoldSeat, Seat, Show, ShowSeat, TicketCategory, User
 from app.schemas import LocalDatetime
 
@@ -121,7 +128,10 @@ async def _hold_out(session: AsyncSession, hold: Hold) -> HoldOut:
     ]
     return HoldOut(
         id=hold.id,
-        status=hold.status,
+        # The cleanup job may not have run yet; checkout already refuses an overdue hold.
+        status="EXPIRED"
+        if hold.status == "HELD" and hold.expires_at <= datetime.now(UTC)
+        else hold.status,
         show_id=hold.show_id,
         seats=seats,
         estimated_total=sum(s.price for s in seats),
@@ -194,7 +204,10 @@ async def create_hold(
         idempotency_key=idempotency_key,
     )
     session.add(hold)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError as exc:  # same key sent at the same moment for another show
+        raise idempotency_key_reused() from exc
 
     # Rows are locked in seat_id order, so two overlapping multi-seat holds cannot deadlock.
     # A seat that another request held first fails the status re-check and is skipped.

@@ -1,6 +1,7 @@
+from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOCAL_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -11,6 +12,8 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+asyncpg://eventhub:eventhub@localhost:5432/eventhub"
     redis_url: str = "redis://localhost:6379/0"
+
+    app_env: Literal["development", "production"] = "development"
 
     # No default: a secret published in the repo would let anyone sign admin tokens.
     jwt_secret: str = Field(min_length=32)
@@ -36,6 +39,15 @@ class Settings(BaseSettings):
     bank_code: str = "MBBank"
     bank_account_number: str = ""
     bank_account_name: str = "EVENTHUB"
+
+    @model_validator(mode="after")
+    def _production_needs_payment_settings(self):
+        # Without these, webhooks are rejected and reconciliation expires paid orders unchecked.
+        required = ("sepay_webhook_secret", "sepay_api_token", "bank_account_number")
+        missing = [name.upper() for name in required if not getattr(self, name)]
+        if self.app_env == "production" and missing:
+            raise ValueError(f"APP_ENV=production requires {', '.join(missing)}")
+        return self
 
 
 settings = Settings()
