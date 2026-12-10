@@ -435,6 +435,7 @@ Header: `Idempotency-Key` (required).
   "id": "0193f3b2-...",
   "status": "PENDING",
   "total": 5000000,
+  "amount_received": 0,
   "payment": {
     "reference": "EVH7K2P9QX",
     "amount": 5000000,
@@ -455,7 +456,9 @@ Header: `Idempotency-Key` (required).
 | Hold already has an order, different `Idempotency-Key` | `409 ORDER_ALREADY_EXISTS`, `details.order_id` gives it |
 | Same `Idempotency-Key` as an earlier checkout | The original `201` response |
 
-The customer must transfer exactly `amount` with exactly `transfer_content`. `qr_url` encodes both, so scanning it fills them in.
+The customer transfers `amount` with exactly `transfer_content`. `qr_url` encodes both, so scanning it fills them in.
+
+Transfers with the same reference add up. `amount` is what is still due: the total, or after a transfer that was too small, only the rest. Too little leaves the order `PENDING` until its usual deadline, so the customer can top up. Too much confirms the order and flags only the surplus for a refund (US-22).
 
 ### `GET /orders/{order_id}` (US-20, US-21)
 
@@ -466,6 +469,7 @@ The client polls this every few seconds after showing the QR code.
   "id": "0193f3b2-...",
   "status": "PAID",
   "total": 5000000,
+  "amount_received": 5000000,
   "paid_at": "2026-12-20T19:08:41+07:00",
   "tickets": [
     { "id": "0193f3c0-...", "code": "q3V9x...", "seat": { "section": "A", "row_label": "1", "number": 1 }, "category": "VIP", "price": 2500000 }
@@ -508,10 +512,10 @@ Called by SePay when money arrives in the linked bank account. Not called by cli
 | `GET /admin/events?status=PENDING_REVIEW` | Review queue, oldest first |
 | `POST /admin/events/{event_id}/approve` | `PENDING_REVIEW → PUBLISHED` |
 | `POST /admin/events/{event_id}/reject` | `PENDING_REVIEW → REJECTED`. Body `{ "reason": "..." }`, required |
-| `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. Each order carries `amount_received`, the sum of the transfers recorded against it, which is what a refund returns |
+| `GET /admin/orders?status=NEEDS_REVIEW` | Flagged orders. `status` also accepts `NEEDS_REFUND`. Each order carries `amount_received`, which is what a refund returns: the sum of its transfers, except `DUPLICATE_PAYMENT` ones, which are flagged and refunded on their own |
 | `POST /admin/orders/{order_id}/refund` | `NEEDS_REVIEW` or `NEEDS_REFUND → REFUNDED`. Body `{ "note": "..." }` |
 | `POST /admin/orders/{order_id}/resolve` | `NEEDS_REVIEW → RESOLVED`. Body `{ "note": "..." }` |
-| `GET /admin/payments?flagged=true` | Unresolved `UNMATCHED` and `DUPLICATE_PAYMENT` payments |
+| `GET /admin/payments?flagged=true` | Unresolved `UNMATCHED`, `DUPLICATE_PAYMENT` and `OVERPAID` payments. Each carries `refund_amount`: the whole transfer, or for `OVERPAID` only the surplus over the order total |
 | `POST /admin/payments/{payment_id}/resolve` | Marks a flagged payment as handled. Body `{ "note": "..." }` |
 | `POST /admin/venues` | Creates a venue and its seat map |
 | `PATCH /admin/users/{user_id}` | Changes a user's role |

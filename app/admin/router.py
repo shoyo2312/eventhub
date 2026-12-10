@@ -4,7 +4,7 @@ import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import BigInteger, func, insert, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -148,7 +148,7 @@ async def set_role(
 # ---------- flagged orders and payments (US-22) ----------
 
 FLAGGED_ORDERS = ("NEEDS_REVIEW", "NEEDS_REFUND")
-FLAGGED_PAYMENTS = ("UNMATCHED", "DUPLICATE_PAYMENT")
+FLAGGED_PAYMENTS = ("UNMATCHED", "DUPLICATE_PAYMENT", "OVERPAID")
 
 
 class NoteIn(BaseModel):
@@ -161,23 +161,29 @@ class AdminOrderOut(BaseModel):
     show_id: uuid.UUID
     status: str
     total: int
-    amount_received: int  # every transfer recorded against the order: what a refund returns
+    amount_received: int  # what refunding the order returns
     payment_reference: str
     resolution_note: str | None
     created_at: LocalDatetime
     paid_at: LocalDatetime | None
 
 
-async def _orders_out(session: AsyncSession, orders: list[Order]) -> list[AdminOrderOut]:
-    received = dict(
-        (
-            await session.execute(
-                select(PaymentEvent.order_id, func.sum(PaymentEvent.amount).cast(BigInteger))
-                .where(PaymentEvent.order_id.in_([o.id for o in orders]))
-                .group_by(PaymentEvent.order_id)
-            )
-        ).all()
+async def _received(session: AsyncSession, order_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """Money per order that refunding the order returns: its transfers, except
+    DUPLICATE_PAYMENT ones, which are flagged and refunded on their own."""
+    rows = await session.execute(
+        select(PaymentEvent.order_id, func.sum(PaymentEvent.amount).cast(BigInteger))
+        .where(
+            PaymentEvent.order_id.in_(order_ids),
+            PaymentEvent.outcome != "DUPLICATE_PAYMENT",
+        )
+        .group_by(PaymentEvent.order_id)
     )
+    return dict(rows.all())
+
+
+async def _orders_out(session: AsyncSession, orders: list[Order]) -> list[AdminOrderOut]:
+    received = await _received(session, [o.id for o in orders])
     fields = AdminOrderOut.model_fields.keys() - {"amount_received"}
     return [
         AdminOrderOut.model_validate(
@@ -188,17 +194,36 @@ async def _orders_out(session: AsyncSession, orders: list[Order]) -> list[AdminO
 
 
 class AdminPaymentOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
     provider_transaction_id: str
     order_id: uuid.UUID | None
     amount: int
+    refund_amount: int  # what goes back: the whole transfer, or only the surplus if OVERPAID
     transfer_content: str
     outcome: str | None
     received_at: LocalDatetime
     resolved_at: LocalDatetime | None
     resolution_note: str | None
+
+
+async def _payments_out(session: AsyncSession, events: list[PaymentEvent]) -> list[AdminPaymentOut]:
+    overpaid = [e.order_id for e in events if e.outcome == "OVERPAID"]
+    received = await _received(session, overpaid)
+    totals = dict(
+        (await session.execute(select(Order.id, Order.total).where(Order.id.in_(overpaid)))).all()
+    )
+    fields = AdminPaymentOut.model_fields.keys() - {"refund_amount"}
+    return [
+        AdminPaymentOut.model_validate(
+            {f: getattr(e, f) for f in fields}
+            | {
+                "refund_amount": received[e.order_id] - totals[e.order_id]
+                if e.outcome == "OVERPAID"
+                else e.amount
+            }
+        )
+        for e in events
+    ]
 
 
 @router.get("/orders", response_model=Page[AdminOrderOut])
@@ -279,7 +304,7 @@ async def payments(
     events = (await session.scalars(stmt)).all()
     last = events[limit - 1] if len(events) > limit else None
     return Page(
-        items=[AdminPaymentOut.model_validate(e) for e in events[:limit]],
+        items=await _payments_out(session, events[:limit]),
         next_cursor=last and encode_cursor(last.received_at, last.id),
     )
 
@@ -287,7 +312,7 @@ async def payments(
 @router.post("/payments/{payment_id}/resolve", response_model=AdminPaymentOut)
 async def resolve_payment(
     payment_id: uuid.UUID, body: NoteIn, session: AsyncSession = Depends(get_session)
-) -> PaymentEvent:
+) -> AdminPaymentOut:
     event = await session.scalar(
         update(PaymentEvent)
         .where(
@@ -302,5 +327,6 @@ async def resolve_payment(
         if await session.get(PaymentEvent, payment_id) is None:
             raise not_found("Payment")
         raise invalid_state("Only unresolved flagged payments can be resolved.")
+    [out] = await _payments_out(session, [event])
     await session.commit()
-    return event
+    return out

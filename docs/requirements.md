@@ -129,7 +129,9 @@ As the system, I want to confirm an order when the payment gateway reports the t
 
 **US-22: Handle wrong or late transfers**
 As an admin, I want unusual payments flagged so that no customer loses money silently.
-- If the amount does not match the order total, the order becomes `NEEDS_REVIEW` and is not confirmed, whether the transfer is on time or late. If the hold was still `PAYING`, it becomes `EXPIRED` and the seats return to sale.
+- Transfers with the same payment reference add up. While they are short of the total, the order stays `PENDING` and the seats stay held until the usual deadline, so the customer can send the rest. The deadline is never extended for a partial transfer.
+- If the order is still short when it expires, it becomes `NEEDS_REVIEW` and the seats return to sale. A late transfer short of the total also makes the order `NEEDS_REVIEW`.
+- If the transfers exceed the total, the order is confirmed and only the surplus is flagged for refund.
 - If a transfer arrives after the hold expired, and the seats are still available and the customer is still within the 8-ticket limit, the order is confirmed. The seats to sell are the ones the hold originally asked for.
 - If a transfer arrives after the hold expired, and the seats were sold to someone else or confirming would exceed the 8-ticket limit, the order becomes `NEEDS_REFUND`.
 - If the payment reference matches no order, the payment is stored and flagged for review.

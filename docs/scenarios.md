@@ -160,9 +160,9 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | # | Tình huống | Code hiện tại | Hướng giải quyết |
 |---|---|---|---|
 | 110 | Đúng số tiền, trong thời hạn | ✅ `PAID`, ghế chuyển sang `SOLD`, vé được phát (đã test thật) | — |
-| 111 | Chuyển thiếu | ✅ `NEEDS_REVIEW`, nhả ghế, gắn cờ cho admin (đã test thật) | ⚠️ Nên cho chuyển bù phần còn thiếu |
-| 112 | ⚠️ **Chuyển dư**, ví dụ gõ 100.000 thay vì 10.000 | Cũng bị `NEEDS_REVIEW` và **mất ghế**, dù đã trả đủ | Coi như đã thanh toán, gắn cờ phần dư để hoàn |
-| 113 | ⚠️ Chuyển thiếu rồi chuyển thêm phần còn lại | Lần 2 bị `DUPLICATE_PAYMENT`. Đơn vẫn `NEEDS_REVIEW` và phải hoàn **cả hai lần** | Cộng dồn số tiền theo đơn |
+| 111 | Chuyển thiếu | ✅ (đã sửa) `UNDERPAID`: đơn vẫn `PENDING`, ghế vẫn giữ tới hạn thường lệ. `GET /orders/{id}` và QR chỉ đòi phần còn thiếu. Hết hạn mà vẫn thiếu thì `NEEDS_REVIEW`, nhả ghế, admin hoàn `amount_received` | — |
+| 112 | Chuyển dư, ví dụ gõ 100.000 thay vì 10.000 | ✅ (đã sửa) Đơn `PAID`, vé được phát. Giao dịch bị gắn cờ `OVERPAID`, `refund_amount` chỉ là phần dư | — |
+| 113 | Chuyển thiếu rồi chuyển thêm phần còn lại | ✅ (đã sửa) Tiền cộng dồn theo đơn, đủ thì `PAID`. Dư thì lần chuyển vượt mức bị gắn cờ `OVERPAID` | — |
 | 114 | Chuyển hai lần cho đơn đã `PAID` | ✅ Lần 2 bị `DUPLICATE_PAYMENT` và gắn cờ (đã test thật) | — |
 | 115 | Chuyển muộn: đơn đã hết hạn, ghế còn trống và chưa vượt giới hạn | ✅ Bán lại đúng các ghế đó, đơn thành `PAID` (`LATE_CONFIRMED`) | — |
 | 116 | Chuyển muộn nhưng ghế đã có người mua | ✅ `NEEDS_REFUND`, gắn cờ | — |
@@ -247,7 +247,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 **Ảnh hưởng tới tiền hoặc vé, nên làm trước:**
 1. ~~**#127:** API SePay lỗi khiến ghế bị giữ vô thời hạn.~~ Đã sửa.
 2. ~~**#152:** Vé show này soát được ở show khác cùng sự kiện.~~ Đã sửa.
-3. **#112, #113:** Chuyển dư mất ghế, chuyển bù phải hoàn hai lần.
+3. ~~**#112, #113:** Chuyển dư mất ghế, chuyển bù phải hoàn hai lần.~~ Đã sửa.
 4. **#134:** Admin không gắn được giao dịch sai mã vào đơn.
 5. **#120, #93:** Bán vé cho show đã diễn.
 6. **#108:** Không kiểm tra tài khoản nhận tiền.

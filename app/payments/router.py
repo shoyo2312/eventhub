@@ -63,6 +63,7 @@ class OrderOut(BaseModel):
     id: uuid.UUID
     status: str
     total: int
+    amount_received: int  # every transfer recorded for the order
     paid_at: LocalDatetime | None
     payment: PaymentOut | None
     tickets: list[TicketOut]
@@ -81,19 +82,27 @@ def _new_reference() -> str:
     return "EVH" + "".join(secrets.choice(_REF_ALPHABET) for _ in range(7))
 
 
+async def _received(session: AsyncSession, order_id: uuid.UUID) -> int:
+    """Sum of every transfer recorded for an order."""
+    total = select(func.coalesce(func.sum(PaymentEvent.amount), 0))
+    return int(await session.scalar(total.where(PaymentEvent.order_id == order_id)))
+
+
 async def _order_out(session: AsyncSession, order: Order) -> OrderOut:
+    received = await _received(session, order.id)
     payment = None
     if order.status == "PENDING":
         expires_at = await session.scalar(select(Hold.expires_at).where(Hold.id == order.hold_id))
+        due = order.total - received  # after a partial transfer, only the rest is asked for
         qr = {
             "acc": settings.bank_account_number,
             "bank": settings.bank_code,
-            "amount": order.total,
+            "amount": due,
             "des": order.payment_reference,
         }
         payment = PaymentOut(
             reference=order.payment_reference,
-            amount=order.total,
+            amount=due,
             bank_name=settings.bank_code,
             account_number=settings.bank_account_number,
             account_name=settings.bank_account_name,
@@ -105,6 +114,7 @@ async def _order_out(session: AsyncSession, order: Order) -> OrderOut:
         id=order.id,
         status=order.status,
         total=order.total,
+        amount_received=received,
         paid_at=order.paid_at,
         payment=payment,
         tickets=await order_tickets(session, order.id),
@@ -233,18 +243,29 @@ def _mark_paid(session: AsyncSession, order: Order) -> None:
     )
 
 
-async def confirm_payment(session: AsyncSession, order_id: uuid.UUID, amount: int) -> str:
-    """Applies one incoming transfer to an order and returns the payment outcome (US-21, US-22).
+async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
+    """Applies the transfer just recorded for an order and returns its outcome (US-21, US-22).
 
-    The caller commits. The order row lock serializes this with reconciliation expiring it.
+    Every transfer for the order counts, so a customer who sent too little can top up with
+    the same reference. The caller commits. The order row lock serializes this with
+    reconciliation and with another transfer for the same order, so each one sums the
+    transfers committed before it.
     """
     order = await session.scalar(select(Order).where(Order.id == order_id).with_for_update())
     if order.status not in ("PENDING", "EXPIRED"):
         # Already paid or flagged: this is a second, separate transfer. Refunded by hand.
         return "DUPLICATE_PAYMENT"
-    if amount != order.total:
-        await _release(session, order, "NEEDS_REVIEW")
+    received = await _received(session, order.id)
+    if received < order.total:
+        if order.status == "PENDING":
+            # The seats stay held until the usual deadline, never longer: otherwise 1 VND
+            # transfers could hold them forever. Reconciliation flags the order if it
+            # expires short.
+            return "UNDERPAID"
+        order.status = "NEEDS_REVIEW"  # late and short: nothing to sell, refunded by hand
         return "AMOUNT_MISMATCH"
+    # Paid in full. A surplus is flagged on this transfer, and only the surplus is refunded.
+    surplus = "OVERPAID" if received > order.total else None
 
     if order.status == "PENDING":  # the hold is PAYING and still owns its seats
         await session.execute(
@@ -259,7 +280,7 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID, amount: in
             .values(status="SOLD")
         )
         _mark_paid(session, order)
-        return "CONFIRMED"
+        return surplus or "CONFIRMED"
 
     # Late transfer: the hold expired and its seats were released. Sell the seats it asked
     # for if they are still free and the customer stays within the limit.
@@ -308,7 +329,7 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID, amount: in
         .execution_options(synchronize_session=False)
     )
     _mark_paid(session, order)
-    return "LATE_CONFIRMED"
+    return surplus or "LATE_CONFIRMED"
 
 
 async def record_payment(
@@ -335,7 +356,7 @@ async def record_payment(
     )
     if event_id is None:
         return None
-    outcome = "UNMATCHED" if order_id is None else await confirm_payment(session, order_id, amount)
+    outcome = "UNMATCHED" if order_id is None else await confirm_payment(session, order_id)
     await session.execute(
         update(PaymentEvent).where(PaymentEvent.id == event_id).values(outcome=outcome)
     )
@@ -370,7 +391,7 @@ async def sepay_webhook(request: Request, session: AsyncSession = Depends(get_se
             session, str(transfer.id), transfer.transferAmount, transfer.content, json.loads(body)
         )
         await session.commit()
-        if outcome not in (None, "CONFIRMED", "LATE_CONFIRMED"):
+        if outcome not in (None, "CONFIRMED", "LATE_CONFIRMED", "UNDERPAID"):
             log.warning("SePay transaction %s flagged: %s", transfer.id, outcome)
     # SePay counts a delivery as done only on 2xx with this body.
     return {"success": True}
@@ -431,12 +452,20 @@ async def reconcile_payments() -> int:
 
     for order_id, reference, _, hold_id in due:
         async with SessionLocal() as session:
-            if transfers := by_reference.get(reference):
-                # Each is recorded like a webhook: the first pays, extras are flagged.
-                for t in transfers:
-                    amount = int(Decimal(str(t["amount_in"])))
-                    await record_payment(session, str(t["id"]), amount, t["transaction_content"], t)
-            else:
+            # Each is recorded like a webhook: enough money pays, extras are flagged.
+            outcomes = [
+                await record_payment(
+                    session,
+                    str(t["id"]),
+                    int(Decimal(str(t["amount_in"]))),
+                    t["transaction_content"],
+                    t,
+                )
+                for t in by_reference.get(reference, [])
+            ]
+            # Nothing new, only part of the total, or the order was settled elsewhere: same
+            # deadline rules as an order with no transfer. Any other outcome settled it here.
+            if set(outcomes) <= {None, "UNDERPAID", "DUPLICATE_PAYMENT"}:
                 extended = await session.scalar(
                     update(Hold)
                     .where(
@@ -457,6 +486,8 @@ async def reconcile_payments() -> int:
                         .with_for_update()
                     )
                     if order is not None:
-                        await _release(session, order, "EXPIRED")
+                        # Expired short of the total: the money received is refunded by hand.
+                        short = await _received(session, order.id) > 0
+                        await _release(session, order, "NEEDS_REVIEW" if short else "EXPIRED")
             await session.commit()
     return len(due)

@@ -192,13 +192,24 @@ async def test_checkout_needs_an_active_hold(client, make_user, show):
     assert (await order_for(hold_id)).json()["error"]["code"] == "HOLD_NOT_ACTIVE"
 
 
-async def test_wrong_amount_is_flagged_and_admin_refunds(client, make_user, published):
+async def test_short_transfer_is_flagged_when_the_order_expires(
+    client, make_user, published, monkeypatch
+):
+    no_transfers(monkeypatch)
     show, admin_h = published["show_id"], published["admin"]
     _, h = await make_user()
     seats = [s["seat_id"] for s in await seat_map(client, show)]
     order = await checkout(client, h, show, seats[:1])
 
     await webhook(client, 1_000, order["payment"]["reference"])
+    r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
+    assert (r["status"], r["amount_received"]) == ("PENDING", 1_000)
+    due = order["total"] - 1_000  # only the rest is asked for, in the QR code too
+    assert r["payment"]["amount"] == due and f"amount={due}&" in r["payment"]["qr_url"]
+    assert (await statuses(client, show))[0] == "HELD"
+
+    await overdue(order["hold_id"], extensions=3)  # never topped up
+    await payments.reconcile_payments()
     r = await client.get(f"/orders/{order['id']}", headers=h)
     assert r.json()["status"] == "NEEDS_REVIEW"
     assert await db(select(Hold.status).where(Hold.id == order["hold_id"])) == "EXPIRED"
@@ -215,6 +226,43 @@ async def test_wrong_amount_is_flagged_and_admin_refunds(client, make_user, publ
     assert r.json()["resolution_note"] == "Returned 1,000 VND"
     r = await client.post(url, json={"note": "again"}, headers=admin_h)
     assert r.json()["error"]["code"] == "INVALID_STATE"
+    assert (await client.get("/admin/orders", headers=admin_h)).json()["items"] == []
+
+
+async def test_short_transfer_can_be_topped_up(client, make_user, show):
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+    reference = order["payment"]["reference"]
+
+    await webhook(client, 1_000, reference)
+    await webhook(client, order["total"] - 1_000, reference)
+    r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
+    assert (r["status"], r["amount_received"]) == ("PAID", order["total"])
+    assert (await statuses(client, show))[0] == "SOLD"
+    outcomes = await db(select(func.array_agg(PaymentEvent.outcome)))
+    assert sorted(outcomes) == ["CONFIRMED", "UNDERPAID"]
+
+
+async def test_surplus_sells_the_seats_and_flags_only_the_surplus(client, make_user, published):
+    show, admin_h = published["show_id"], published["admin"]
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+    reference = order["payment"]["reference"]
+
+    await webhook(client, 1_000, reference)
+    await webhook(client, order["total"], reference)  # the full price again: 1,000 too much
+    r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
+    assert (r["status"], r["amount_received"]) == ("PAID", order["total"] + 1_000)
+    assert (await statuses(client, show))[0] == "SOLD"
+
+    [flagged] = (await client.get("/admin/payments", headers=admin_h)).json()["items"]
+    assert (flagged["outcome"], flagged["amount"]) == ("OVERPAID", order["total"])
+    assert flagged["refund_amount"] == 1_000
+    url = f"/admin/payments/{flagged['id']}/resolve"
+    r = await client.post(url, json={"note": "Returned 1,000 VND"}, headers=admin_h)
+    assert (r.json()["refund_amount"], r.json()["resolution_note"]) == (1_000, "Returned 1,000 VND")
     assert (await client.get("/admin/orders", headers=admin_h)).json()["items"] == []
 
 
@@ -461,6 +509,26 @@ async def test_reconciliation_records_every_transfer(client, make_user, show, mo
     assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PAID"
     outcomes = await db(select(func.array_agg(PaymentEvent.outcome)))
     assert sorted(outcomes) == ["CONFIRMED", "DUPLICATE_PAYMENT"]
+
+
+async def test_reconciliation_still_expires_a_short_order(client, make_user, show, monkeypatch):
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+
+    async def short(since):
+        content = f"{order['payment']['reference']} ck"
+        return [{"id": "t1", "amount_in": "1000.00", "transaction_content": content}]
+
+    monkeypatch.setattr(payments, "find_transfers", short)
+    await overdue(order["hold_id"])
+    await payments.reconcile_payments()  # found, but short: extended like any unpaid order
+    assert await db(select(Hold.extensions).where(Hold.id == order["hold_id"])) == 1
+    await overdue(order["hold_id"], extensions=3)
+    await payments.reconcile_payments()
+    r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
+    assert (r["status"], r["amount_received"]) == ("NEEDS_REVIEW", 1_000)
+    assert (await statuses(client, show))[0] == "AVAILABLE"
 
 
 async def test_reused_idempotency_key_is_never_a_500(client, make_user, published):

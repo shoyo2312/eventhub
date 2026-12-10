@@ -33,7 +33,7 @@ ORDER_STATUSES = (
 )  # fmt: skip
 PAYMENT_OUTCOMES = (
     "CONFIRMED", "LATE_CONFIRMED", "AMOUNT_MISMATCH", "NEEDS_REFUND", "UNMATCHED",
-    "DUPLICATE_PAYMENT",
+    "DUPLICATE_PAYMENT", "UNDERPAID", "OVERPAID",
 )  # fmt: skip
 
 
@@ -301,7 +301,7 @@ class PaymentEvent(Base):
             "ix_payment_events_flagged",
             "received_at",
             postgresql_where=text(
-                "outcome IN ('UNMATCHED', 'DUPLICATE_PAYMENT') AND resolved_at IS NULL"
+                "outcome IN ('UNMATCHED', 'DUPLICATE_PAYMENT', 'OVERPAID') AND resolved_at IS NULL"
             ),
         ),
     )

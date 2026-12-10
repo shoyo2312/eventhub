@@ -231,7 +231,7 @@ Every webhook and reconciliation result from SePay, stored before processing. Th
 | `amount` | `bigint` | NOT NULL | VND actually transferred |
 | `transfer_content` | `text` | NOT NULL | Raw transfer content, used to find the payment reference |
 | `payload` | `jsonb` | NOT NULL | Full original webhook body |
-| `outcome` | `text` | NULL, CHECK in (`CONFIRMED`, `LATE_CONFIRMED`, `AMOUNT_MISMATCH`, `NEEDS_REFUND`, `UNMATCHED`, `DUPLICATE_PAYMENT`) | Set in the same transaction that processes it |
+| `outcome` | `text` | NULL, CHECK in (`CONFIRMED`, `LATE_CONFIRMED`, `AMOUNT_MISMATCH`, `NEEDS_REFUND`, `UNMATCHED`, `DUPLICATE_PAYMENT`, `UNDERPAID`, `OVERPAID`) | Set in the same transaction that processes it |
 | `received_at` | `timestamptz` | NOT NULL | |
 | `resolved_at` | `timestamptz` | NULL | Set by an admin when a flagged payment is refunded or closed |
 | `resolution_note` | `text` | NULL | |
@@ -239,6 +239,8 @@ Every webhook and reconciliation result from SePay, stored before processing. Th
 UNIQUE (`provider`, `provider_transaction_id`). A duplicate webhook for the same transaction fails this constraint (`INSERT ... ON CONFLICT DO NOTHING`), so it changes nothing (US-21).
 
 `DUPLICATE_PAYMENT` is a different case: a second, separate transfer for an order that is already `PAID`, for example a customer who pays twice. The order stays `PAID`, and the payment is flagged for a manual refund (US-22). `UNMATCHED` and `DUPLICATE_PAYMENT` have no order to put in `NEEDS_REFUND`, so admins resolve them on this table.
+
+Transfers for the same order add up (US-22). `UNDERPAID` marks a transfer that left the order short of its total while it was still `PENDING`. It is not flagged, because the customer can still top up. `OVERPAID` marks the transfer that took the order past its total: the order is `PAID`, and the payment is flagged so an admin refunds the surplus, which is the order's transfers minus its total.
 
 ### 3.13 `tickets`
 
@@ -299,7 +301,7 @@ Primary keys and `UNIQUE` constraints create their own indexes and are not repea
 | `ON orders (show_id) WHERE status = 'PAID'` | Revenue per show, and the `SHOW_HAS_SALES` check | US-03, US-08 |
 | `ON tickets (order_id)` | Tickets of an order | US-24, US-25 |
 | `ON payment_events (order_id)` | Payment history of an order | US-22 |
-| `ON payment_events (received_at) WHERE outcome IN ('UNMATCHED', 'DUPLICATE_PAYMENT') AND resolved_at IS NULL` | Admin list of flagged payments that have no order to flag | US-22 |
+| `ON payment_events (received_at) WHERE outcome IN ('UNMATCHED', 'DUPLICATE_PAYMENT', 'OVERPAID') AND resolved_at IS NULL` | Admin list of flagged payments that have no order to flag | US-22 |
 | `ON outbox (next_attempt_at) WHERE processed_at IS NULL AND failed_at IS NULL` | Worker picks the next due events | US-24 |
 
 ---
