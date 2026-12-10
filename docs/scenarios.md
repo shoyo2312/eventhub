@@ -51,7 +51,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 29 | Xem sự kiện chưa duyệt | ✅ 404 với người lạ. Chủ sự kiện và admin thì xem được | — |
 | 30 | Sơ đồ ghế của show chưa publish | ✅ 404 | — |
 | 31 | Sơ đồ ghế hiện `HELD` dù lượt giữ đã quá hạn | ✅ Worker nhả ghế sau tối đa khoảng 10 giây | — |
-| 32 | ⚠️ Nhiều người cùng mở sơ đồ ghế khi mở bán | Mỗi request đều truy vấn DB, không có cache | Cache 1–2 giây bằng Redis (Phase F) |
+| 32 | Nhiều người cùng mở sơ đồ ghế khi mở bán | ✅ Sơ đồ ghế, danh sách show và trang sự kiện đã publish được cache 2 giây trong Redis. Giữ ghế luôn kiểm tra lại trong DB | — |
 
 ## 4. Organizer: sự kiện, poster, show, hạng vé, doanh thu
 
@@ -117,7 +117,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 80 | ⚠️ Đã checkout rồi muốn đổi ghế | Bị kẹt: không bỏ được lượt giữ, không giữ ghế mới được. Phải chờ tối đa 5 + 3×2 = **11 phút** | Thêm `POST /orders/{id}/cancel` để đưa đơn `PENDING` về `EXPIRED`. Nếu khách lỡ chuyển tiền thì luồng chuyển khoản muộn sẽ xử lý |
 | 81 | Xem lượt giữ đã quá hạn | ✅ Hiện `EXPIRED` ngay, không đợi worker dọn | — |
 | 82 | Xem hoặc bỏ lượt giữ của người khác | ✅ 404 | — |
-| 83 | ⚠️ Bot hoặc nhiều tài khoản giữ hết ghế rồi bỏ đó (giữ chỗ để đầu cơ) | Mỗi tài khoản giữ được 8 ghế trong 10 phút, không có giới hạn tần suất hay CAPTCHA | Giới hạn theo IP, bật hàng chờ ảo (Phase F), dùng CAPTCHA khi mở bán |
+| 83 | ⚠️ Bot hoặc nhiều tài khoản giữ hết ghế rồi bỏ đó (giữ chỗ để đầu cơ) | Mỗi tài khoản giữ được 8 ghế trong 10 phút, tối đa 10 lần giữ mỗi phút. Show bật hàng chờ ảo chỉ cho vào theo tốc độ cố định. Nhiều tài khoản vẫn lách được | Giới hạn theo IP, dùng CAPTCHA khi mở bán |
 | 84 | ⚠️ Một người dùng nhiều tài khoản để vượt giới hạn 8 vé | Không chặn được | Xác minh số điện thoại, hoặc giới hạn theo thẻ hay tài khoản ngân hàng |
 
 ## 7. Tạo đơn (`POST /orders`)
@@ -237,7 +237,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 |---|---|---|---|
 | 156 | Lỗi không lường trước | ✅ 500 `INTERNAL_ERROR`, không lộ chi tiết, traceback nằm trong log | — |
 | 157 | DB hoặc Redis sập | ✅ `/health/ready` trả 503 | — |
-| 158 | ⚠️ Redis sập dù app chưa thực sự dùng Redis | `/health/ready` vẫn trả 503, hệ thống điều phối sẽ ngừng chuyển traffic vào | Chỉ kiểm tra Redis khi đã thật sự dùng (Phase F) |
+| 158 | Redis sập | ✅ Cache và giới hạn tần suất bị bỏ qua, hàng chờ ảo trả 503. `/health/ready` trả 503 vì Redis giờ đã thật sự được dùng | — |
 | 159 | Thiếu `JWT_SECRET`, hoặc production thiếu cấu hình SePay | ✅ App không khởi động | — |
 
 ---

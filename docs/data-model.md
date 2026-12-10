@@ -129,6 +129,7 @@ One night of an event.
 | `venue_id` | `uuid` | NOT NULL, FK → `venues` | |
 | `starts_at` | `timestamptz` | NOT NULL | Used by the date filter and cursor pagination (US-01) |
 | `queue_enabled` | `boolean` | NOT NULL, default `false` | When true, holding seats requires an admission token (US-30) |
+| `sale_starts_at` | `timestamptz` | NULL, CHECK `sale_starts_at < starts_at` | On-sale time. Holds are refused before it. Waiting-room joiners before it are numbered in random order at it (US-30). NULL: on sale once published |
 | `created_at`, `updated_at` | `timestamptz` | NOT NULL | |
 
 A show with any `PAID` order cannot be deleted. The application returns 409 `SHOW_HAS_SALES`, and `ON DELETE RESTRICT` from `orders` blocks it at the database level as well.

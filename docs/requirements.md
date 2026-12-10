@@ -238,3 +238,6 @@ Every target is measured with a script or test kept in the repo. Results go in t
 | 2 | One active hold per customer per show, or several? | One. Enforced in the database with a partial unique index on `holds (user_id, show_id) WHERE status IN ('HELD', 'PAYING')` | Simpler booking flow, and the database blocks the case even if the code has a bug |
 | 3 | How long are `payment_events` and expired holds kept? | Kept indefinitely, no cleanup job for now | They are the audit trail, and demo data stays small |
 | 4 | Which payment gateway? | SePay | Has a separate sandbox for development and tests, and a stable free plan of 50 transactions per month |
+| 5 | Where does the on-sale time of US-30 come from? | A nullable `shows.sale_starts_at`, set by the organizer. NULL means on sale once published | Publishing happens at an admin's approval time, which organizers cannot announce in advance |
+| 6 | What happens when an admission runs out? | Polling returns `EXPIRED`. Joining again gives a new number at the back of the queue | Otherwise an admitted customer could renew their window forever |
+| 7 | What if Redis is down? | Caches and rate limits are skipped, the waiting room returns 503 | Seats are always decided by PostgreSQL, so Redis only protects capacity, never correctness |

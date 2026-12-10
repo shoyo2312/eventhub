@@ -62,7 +62,7 @@ Every error uses the same body:
 | 422 | `INVALID_RESET_TOKEN` | Password reset token is wrong, expired or already used |
 | 429 | `RATE_LIMITED` | Too many requests. The `Retry-After` header gives the seconds to wait |
 | 500 | `INTERNAL_ERROR` | Unexpected server error. Safe to retry with the same `Idempotency-Key` |
-| 503 | `SERVICE_UNAVAILABLE` | A dependency is down, or the server is shedding load |
+| 503 | `SERVICE_UNAVAILABLE` | A dependency is down, or the server is shedding load. The waiting room returns it when Redis is down |
 
 **403 or 404:** reading another user's private resource (an order, a hold, a ticket) returns 404, so the API does not confirm that it exists. Changing a resource the caller can see but does not own (for example another organizer's published event) returns 403.
 
@@ -211,7 +211,7 @@ Lists upcoming shows of `PUBLISHED` events, one item per show, ordered by `start
 }
 ```
 
-Cached in Redis from phase F, so `available_seats` may lag by up to 2 seconds.
+Cached in Redis for `CACHE_TTL_SECONDS` (2 by default), so `available_seats` may lag by up to 2 seconds. `GET /events/{event_id}` (published events only) and `GET /shows/{show_id}/seats` are cached the same way. Seat holds always re-check PostgreSQL.
 
 ### `GET /events/{event_id}` (US-02)
 
@@ -289,6 +289,7 @@ Creates a show, its ticket categories and one `show_seats` row per seat of the v
   "venue_id": "0193f2a0-...",
   "starts_at": "2026-12-20T20:00:00+07:00",
   "queue_enabled": false,
+  "sale_starts_at": "2026-12-01T10:00:00+07:00",
   "categories": [
     { "name": "VIP", "price": 2500000, "sections": ["A", "B"] },
     { "name": "Standard", "price": 800000, "sections": ["C", "D", "E"] }
@@ -296,11 +297,11 @@ Creates a show, its ticket categories and one `show_seats` row per seat of the v
 }
 ```
 
-Every section of the venue must be assigned to exactly one category (`422 VALIDATION_ERROR` otherwise).
+Every section of the venue must be assigned to exactly one category (`422 VALIDATION_ERROR` otherwise). `sale_starts_at` is optional (default `null`: on sale once published) and must be before `starts_at`. Before it, `POST /holds` returns `409 INVALID_STATE`.
 
 ### `PATCH /shows/{show_id}` and `DELETE /shows/{show_id}` (US-03)
 
-`PATCH` updates `starts_at` or `queue_enabled`. `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has any `PAID` order.
+`PATCH` updates `starts_at`, `queue_enabled` or `sale_starts_at` (`null` clears it). `DELETE` returns `204`, or `409 SHOW_HAS_SALES` if the show has any `PAID` order.
 
 ### `PATCH /ticket-categories/{category_id}` (US-03)
 
@@ -352,10 +353,10 @@ A ticket for another show, even of the same event, is refused and stays unused:
 
 ### `POST /shows/{show_id}/queue` (US-30)
 
-Joins the queue. Calling it again returns the same number.
+Joins the queue. Calling it again returns the same number. Customers who join before `sale_starts_at` get `"number": null`: at on-sale time they are numbered in random order, ahead of everyone who joins later.
 
 ```json
-{ "queue_token": "qt_01J...", "number": 15233 }
+{ "queue_token": "eyJhbGciOi...", "number": 15233 }
 ```
 
 `409 QUEUE_DISABLED` if the show does not use the waiting room.
@@ -366,11 +367,15 @@ Joins the queue. Calling it again returns the same number.
 { "status": "WAITING", "position": 4120, "poll_after_ms": 5000 }
 ```
 
+Before on-sale time `position` is left out, since numbers are not drawn yet. `poll_after_ms` is about half the expected wait, between 1 and 10 seconds.
+
 ```json
 { "status": "ADMITTED", "admission_token": "eyJhbGciOi...", "admission_expires_at": "2026-12-20T19:10:00+07:00" }
 ```
 
-Clients must wait `poll_after_ms` before polling again. The admission token is valid for 10 minutes and only for this show and user.
+Clients must wait `poll_after_ms` before polling again. Customers are admitted in number order at `QUEUE_ADMIT_PER_SECOND` per show. The admission token is valid for 10 minutes from the first `ADMITTED` poll, and only for this show and user. After that, polling returns `{ "status": "EXPIRED" }` and joining again gives a new number at the back.
+
+`404` if the token is not the caller's, or the queue was lost (join again).
 
 ---
 
@@ -407,7 +412,8 @@ Headers: `Idempotency-Key` (required), `Admission-Token` (when the show uses the
 | Customer already has an active hold for this show | `409 ACTIVE_HOLD_EXISTS`, `details.hold_id` gives it |
 | Over 8 tickets including held, paying and bought | `422 PURCHASE_LIMIT_EXCEEDED`, `details.remaining` gives how many more are allowed |
 | Waiting room on, no valid admission token | `403 NOT_ADMITTED` |
-| Too many requests from this user | `429 RATE_LIMITED` |
+| Before the show's `sale_starts_at` | `409 INVALID_STATE` |
+| Too many requests from this user (more than 10 per minute, any outcome) | `429 RATE_LIMITED` with `Retry-After` |
 | Same `Idempotency-Key` as an earlier hold | The original `201` response |
 
 `estimated_total` uses current prices. The amount to pay is fixed at checkout.
