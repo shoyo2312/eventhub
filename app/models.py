@@ -147,10 +147,15 @@ class Show(Base):
     venue_id: Mapped[uuid.UUID] = mapped_column(_fk("venues.id"))
     starts_at: Mapped[datetime] = _ts()
     queue_enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # NULL: on sale as soon as the event is published.
+    sale_starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
-    __table_args__ = (Index("ix_shows_starts_at_id", "starts_at", "id"),)
+    __table_args__ = (
+        Index("ix_shows_starts_at_id", "starts_at", "id"),
+        CheckConstraint("sale_starts_at < starts_at", name="sale_before_start"),
+    )
 
 
 class TicketCategory(Base):

@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_optional_user, require_role
 from app.config import LOCAL_TZ, settings
-from app.db import get_session
+from app.db import cache_get, cache_put, get_session
 from app.errors import AppError, forbidden, invalid_state, not_found, validation_error
 from app.models import (
     Event,
@@ -94,6 +94,7 @@ class ShowOut(BaseModel):
     id: uuid.UUID
     starts_at: LocalDatetime
     queue_enabled: bool
+    sale_starts_at: LocalDatetime | None
     venue: VenueBrief
     categories: list[CategoryOut]
 
@@ -127,12 +128,15 @@ class ShowIn(BaseModel):
     venue_id: uuid.UUID
     starts_at: AwareDatetime
     queue_enabled: bool = False
+    sale_starts_at: AwareDatetime | None = None
     categories: list[CategoryIn] = Field(min_length=1, max_length=20)
 
 
 class ShowPatch(BaseModel):
     starts_at: AwareDatetime | None = None
     queue_enabled: bool | None = None
+    # Sending null clears it: on sale right away.
+    sale_starts_at: AwareDatetime | None = None
 
 
 class CategoryPatch(BaseModel):
@@ -195,6 +199,7 @@ async def _show_out(session: AsyncSession, show: Show) -> ShowOut:
         id=show.id,
         starts_at=show.starts_at,
         queue_enabled=show.queue_enabled,
+        sale_starts_at=show.sale_starts_at,
         venue=VenueBrief.model_validate(venue),
         categories=[CategoryOut.model_validate(c) for c in categories],
     )
@@ -204,6 +209,14 @@ def _future(starts_at: datetime) -> None:
     if starts_at <= datetime.now(UTC):
         raise validation_error(
             "Show must start in the future.", [{"loc": ["body", "starts_at"], "message": "past"}]
+        )
+
+
+def _sale_before_show(show: Show | ShowIn) -> None:
+    if show.sale_starts_at is not None and show.sale_starts_at >= show.starts_at:
+        raise validation_error(
+            "Sales must start before the show.",
+            [{"loc": ["body", "sale_starts_at"], "message": "not before starts_at"}],
         )
 
 
@@ -247,6 +260,9 @@ async def list_shows(
     cursor: str | None = None,
     session: AsyncSession = Depends(get_session),
 ) -> Page[ShowListItem]:
+    key = f"shows:{city}:{from_}:{to}:{limit}:{cursor}"
+    if hit := await cache_get(key):
+        return hit
     min_price = (
         select(func.min(TicketCategory.price))
         .where(TicketCategory.show_id == Show.id)
@@ -285,7 +301,8 @@ async def list_shows(
         for show, event, venue, price, seats in rows[:limit]
     ]
     last = rows[limit - 1][0] if len(rows) > limit else None
-    return Page(items=items, next_cursor=last and encode_cursor(last.starts_at, last.id))
+    page = Page(items=items, next_cursor=last and encode_cursor(last.starts_at, last.id))
+    return await cache_put(key, page)
 
 
 @router.get("/events/{event_id}", response_model=EventDetail)
@@ -294,6 +311,9 @@ async def get_event(
     user: User | None = Depends(get_optional_user),
     session: AsyncSession = Depends(get_session),
 ) -> EventDetail:
+    # Only published events are cached, and those look the same to everyone.
+    if hit := await cache_get(f"event:{event_id}"):
+        return hit
     event = await session.get(Event, event_id)
     # Admins see unpublished events too, so they can check shows and prices before approving.
     can_see_draft = user is not None and (
@@ -304,14 +324,18 @@ async def get_event(
     shows = await session.scalars(
         select(Show).where(Show.event_id == event.id).order_by(Show.starts_at, Show.id)
     )
-    return EventDetail(
+    detail = EventDetail(
         **EventOut.model_validate(event).model_dump(),
         shows=[await _show_out(session, s) for s in shows.all()],
     )
+    return await cache_put(f"event:{event_id}", detail) if event.status == "PUBLISHED" else detail
 
 
 @router.get("/shows/{show_id}/seats")
 async def seat_map(show_id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> dict:
+    # Up to CACHE_TTL_SECONDS stale; holds always re-check seats in PostgreSQL.
+    if hit := await cache_get(f"seats:{show_id}"):
+        return hit
     published = await session.scalar(
         select(Show.id)
         .join(Event, Event.id == Show.event_id)
@@ -340,18 +364,21 @@ async def seat_map(show_id: uuid.UUID, session: AsyncSession = Depends(get_sessi
         sections.setdefault(section, {}).setdefault(row_label, []).append(
             {"seat_id": seat_id, "number": number, "category_id": category_id, "status": status}
         )
-    return {
-        "show_id": show_id,
-        "categories": [CategoryOut.model_validate(c).model_dump() for c in categories],
-        "sections": [
-            {
-                "section": s,
-                "rows": [{"row_label": r, "seats": seats} for r, seats in by_row.items()],
-            }
-            for s, by_row in sections.items()
-        ],
-        "as_of": datetime.now(LOCAL_TZ).isoformat(),
-    }
+    return await cache_put(
+        f"seats:{show_id}",
+        {
+            "show_id": show_id,
+            "categories": [CategoryOut.model_validate(c).model_dump() for c in categories],
+            "sections": [
+                {
+                    "section": s,
+                    "rows": [{"row_label": r, "seats": seats} for r, seats in by_row.items()],
+                }
+                for s, by_row in sections.items()
+            ],
+            "as_of": datetime.now(LOCAL_TZ).isoformat(),
+        },
+    )
 
 
 # ---------- organizer ----------
@@ -490,6 +517,7 @@ async def create_show(
     if event.status not in EDITABLE:
         raise invalid_state("Shows can only be added while the event is DRAFT or REJECTED.")
     _future(body.starts_at)
+    _sale_before_show(body)
     if await session.get(Venue, body.venue_id) is None:
         raise validation_error(
             "Venue not found.", [{"loc": ["body", "venue_id"], "message": "not found"}]
@@ -517,6 +545,7 @@ async def create_show(
         venue_id=body.venue_id,
         starts_at=body.starts_at,
         queue_enabled=body.queue_enabled,
+        sale_starts_at=body.sale_starts_at,
     )
     session.add(show)
     await session.flush()
@@ -550,6 +579,9 @@ async def update_show(
         show.starts_at = body.starts_at
     if body.queue_enabled is not None:
         show.queue_enabled = body.queue_enabled
+    if "sale_starts_at" in body.model_fields_set:
+        show.sale_starts_at = body.sale_starts_at
+    _sale_before_show(show)
     await session.commit()
     await session.refresh(show)
     return await _show_out(session, show)

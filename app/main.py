@@ -12,6 +12,7 @@ from app.catalog.router import router as catalog_router
 from app.config import settings
 from app.db import engine, redis_client
 from app.payments.router import router as payments_router
+from app.queue.router import router as queue_router
 from app.ticketing.router import router as ticketing_router
 
 
@@ -33,6 +34,7 @@ for r in (
     booking_router,
     payments_router,
     ticketing_router,
+    queue_router,
 ):
     api.include_router(r)
 app.include_router(api)

@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     mail_from: str = "EventHub <no-reply@eventhub.local>"
 
+    # Waiting room (US-31): customers let in per second, per show. Tune to what holds can absorb.
+    queue_admit_per_second: int = Field(default=20, gt=0)
+    # How long public pages (show list, event page, seat map) are served from Redis. 0 disables.
+    cache_ttl_seconds: int = 2
+
     # SePay (docs.sepay.vn). An empty webhook secret rejects every webhook.
     sepay_webhook_secret: str = ""
     # Empty: reconciliation cannot ask SePay, so overdue payments are only extended, then expired.

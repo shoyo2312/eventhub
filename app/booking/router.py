@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_current_user, require_role
-from app.db import get_session
+from app.db import get_session, rate_limit
 from app.errors import (
     AppError,
     idempotency_key_reused,
@@ -19,11 +19,13 @@ from app.errors import (
     validation_error,
 )
 from app.models import Event, Hold, HoldSeat, Seat, Show, ShowSeat, TicketCategory, User
+from app.queue.router import check_admission
 from app.schemas import LocalDatetime
 
 HOLD_MINUTES = 10
 TICKET_LIMIT = 8
 EXPIRE_BATCH = 1000
+HOLDS_PER_MINUTE = 10  # US-32
 
 router = APIRouter(tags=["booking"])
 
@@ -139,11 +141,17 @@ async def _hold_out(session: AsyncSession, hold: Hold) -> HoldOut:
     )
 
 
+async def _hold_rate_limit(user: User = Depends(get_current_user)) -> None:
+    await rate_limit(f"holds:{user.id}", HOLDS_PER_MINUTE, 60)
+
+
 @router.post("/holds", status_code=201)
 async def create_hold(
     body: HoldIn,
     idempotency_key: str = Header(min_length=1, max_length=64),
+    admission_token: str | None = Header(default=None),
     user: User = Depends(require_role("customer")),
+    _: None = Depends(_hold_rate_limit),
     session: AsyncSession = Depends(get_session),
 ) -> HoldOut:
     # Taken before anything is read, so a retry or a second tab waits here and then sees
@@ -163,6 +171,10 @@ async def create_hold(
         raise not_found("Show")
     if show.starts_at <= datetime.now(UTC):
         raise invalid_state("This show has already started.")
+    if show.sale_starts_at is not None and show.sale_starts_at > datetime.now(UTC):
+        raise invalid_state("Sales for this show have not started yet.")
+    if show.queue_enabled:
+        check_admission(admission_token, user.id, show.id)
 
     # The customer's own expired hold may not have been cleaned up yet.
     await expire_holds(session, user.id, show.id)
