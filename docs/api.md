@@ -324,10 +324,10 @@ Counts only `PAID` orders. Uses the price stored on each ticket.
 ### `POST /check-ins` (US-26)
 
 ```json
-{ "code": "q3V9x..." }
+{ "code": "q3V9x...", "show_id": "0b5c..." }
 ```
 
-Always `200` when the ticket belongs to one of the organizer's events, so the gate app reads one field:
+`show_id` is the show this gate admits. Always `200` when the ticket belongs to one of the organizer's events, so the gate app reads one field:
 
 ```json
 { "valid": true, "checked_in_at": "2026-12-20T19:31:12+07:00",
@@ -336,6 +336,12 @@ Always `200` when the ticket belongs to one of the organizer's events, so the ga
 
 ```json
 { "valid": false, "reason": "ALREADY_CHECKED_IN", "checked_in_at": "2026-12-20T19:02:40+07:00" }
+```
+
+A ticket for another show, even of the same event, is refused and stays unused:
+
+```json
+{ "valid": false, "reason": "WRONG_SHOW" }
 ```
 
 `404` if no ticket has this code. `403` if the ticket belongs to another organizer's event.

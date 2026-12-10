@@ -142,6 +142,7 @@ As the system, I want to check with the gateway when a webhook never arrives so 
 - Transfer found: confirm the order exactly as in US-21.
 - No transfer found: extend the deadline by 2 minutes, at most 3 times, because bank transfers can arrive late.
 - Still no transfer after 3 extensions: the hold becomes `EXPIRED` and the seats become `AVAILABLE`. A transfer that arrives after this is handled by US-22.
+- If the SePay API fails, the job treats it as no transfer found, so seats are never held for as long as SePay is down.
 
 **US-24: Issue tickets**
 As a customer, I want my tickets with QR codes by email after paying so that I can enter the venue.
@@ -159,6 +160,7 @@ As a customer, I want to see all my tickets so that I can show them at the gate 
 As an organizer, I want to scan a ticket's QR code so that only valid tickets get in.
 - A valid, unused ticket returns `valid: true` with seat and category, and records the check-in time.
 - A ticket already scanned returns `valid: false` with the first check-in time.
+- The gate sends the show it admits. A ticket for another show, even of the same event, returns `valid: false` with `WRONG_SHOW` and stays unused.
 - When the same ticket is scanned at two gates at the same time, exactly one scan succeeds.
 - Organizers can scan only tickets for their own events.
 

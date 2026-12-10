@@ -77,11 +77,12 @@ class MyOrderOut(BaseModel):
 
 class CheckInIn(BaseModel):
     code: str = Field(min_length=1, max_length=100)
+    show_id: uuid.UUID  # the show this gate admits; a ticket for another show is refused
 
 
 class CheckInOut(BaseModel):
     valid: bool
-    checked_in_at: LocalDatetime
+    checked_in_at: LocalDatetime | None = None
     reason: str | None = None
     seat: SeatLabel | None = None
     category: str | None = None
@@ -301,7 +302,7 @@ async def check_in(
 ) -> CheckInOut:
     found = (
         await session.execute(
-            select(Ticket.id, Event.organizer_id)
+            select(Ticket.id, Ticket.show_id, Event.organizer_id)
             .join(Show, Show.id == Ticket.show_id)
             .join(Event, Event.id == Show.event_id)
             .where(Ticket.code == body.code)
@@ -311,6 +312,9 @@ async def check_in(
         raise not_found("Ticket")
     if found.organizer_id != user.id:
         raise forbidden()
+    # Friday's ticket at Saturday's gate of the same event: refused, and left unused.
+    if found.show_id != body.show_id:
+        return CheckInOut(valid=False, reason="WRONG_SHOW")
     # Two gates scanning at once: only one UPDATE finds checked_in_at still NULL.
     checked_in_at = await session.scalar(
         update(Ticket)

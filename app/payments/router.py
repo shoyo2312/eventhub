@@ -414,8 +414,16 @@ async def reconcile_payments() -> int:
     if not due:
         return 0
     # One API call per run for all overdue orders (SePay allows 2 calls per second).
+    # A SePay outage counts as "no transfer yet": holds still use up their extensions and
+    # expire instead of blocking seats until SePay recovers. A transfer that arrives later
+    # still reaches confirm_payment through the webhook (US-22).
+    try:
+        transfers = await find_transfers(min(d.created_at for d in due))
+    except (httpx.HTTPError, ValueError):
+        log.exception("SePay transactions API failed; treating it as no transfers this run")
+        transfers = []
     by_reference: dict[str, list[dict]] = {}
-    for t in await find_transfers(min(d.created_at for d in due)):
+    for t in transfers:
         amount_in = Decimal(str(t.get("amount_in") or 0))
         match = _REF_RE.search(str(t.get("transaction_content") or "").upper())
         if amount_in > 0 and match:

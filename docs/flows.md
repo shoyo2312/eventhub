@@ -244,4 +244,6 @@ sequenceDiagram
 
 The job never keeps a transaction or a row lock open while it waits for SePay. Holding a lock during an external call would block the webhook for the same order until SePay answered. Instead, every write in the `alt` block is a conditional `UPDATE ... WHERE status = 'PAYING'`. If the webhook confirmed the order in the meantime, the update changes 0 rows and the job moves on.
 
+If the SePay API fails, the job treats the run as "no transfer found". Holds keep using up their extensions and expire, instead of blocking seats for as long as SePay is down.
+
 If a transfer arrives after this job expired the order, the webhook still reaches `confirm_payment`, which follows the late-transfer rules in US-22.

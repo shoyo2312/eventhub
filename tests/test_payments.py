@@ -11,6 +11,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import httpx
 from sqlalchemy import func, select, update
 
 from app.db import SessionLocal
@@ -236,6 +237,27 @@ async def test_reconciliation_extends_then_expires(client, make_user, show, monk
     assert (await statuses(client, show))[0] == "AVAILABLE"
 
 
+async def test_reconciliation_expires_holds_while_sepay_is_down(
+    client, make_user, show, monkeypatch
+):
+    async def down(since):
+        raise httpx.ConnectError("SePay unreachable")
+
+    monkeypatch.setattr(payments, "find_transfers", down)
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+
+    await overdue(order["hold_id"])
+    assert await payments.reconcile_payments() == 1
+    assert await db(select(Hold.extensions).where(Hold.id == order["hold_id"])) == 1
+
+    await overdue(order["hold_id"], extensions=3)
+    await payments.reconcile_payments()
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "EXPIRED"
+    assert (await statuses(client, show))[0] == "AVAILABLE"
+
+
 async def test_late_transfer_sells_seats_only_if_still_free(client, make_user, show, monkeypatch):
     no_transfers(monkeypatch)
     _, a_h = await make_user()
@@ -395,8 +417,13 @@ async def test_check_in(client, make_user, published, monkeypatch):
     await ticketing.process_outbox()
     first, second = (await client.get(f"/orders/{order['id']}", headers=h)).json()["tickets"]
 
-    async def scan(code, headers=org_h):
-        return await client.post("/check-ins", json={"code": code}, headers=headers)
+    async def scan(code, headers=org_h, show_id=show):
+        body = {"code": code, "show_id": show_id}
+        return await client.post("/check-ins", json=body, headers=headers)
+
+    # Another show's gate refuses the ticket without using it up.
+    wrong = (await scan(first["code"], show_id=str(uuid.uuid4()))).json()
+    assert wrong == {"valid": False, "reason": "WRONG_SHOW"}
 
     r = (await scan(first["code"])).json()
     assert r["valid"] is True
