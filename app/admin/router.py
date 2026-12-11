@@ -14,6 +14,7 @@ from app.catalog.router import EventOut, VenueOut, venues_out
 from app.db import get_session
 from app.errors import invalid_state, not_found
 from app.models import Event, Order, PaymentEvent, Seat, User, Venue
+from app.payments.router import confirm_payment
 from app.schemas import LocalDatetime, Page, decode_cursor, encode_cursor
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_role("admin"))])
@@ -153,6 +154,10 @@ FLAGGED_PAYMENTS = ("UNMATCHED", "DUPLICATE_PAYMENT", "OVERPAID")
 
 class NoteIn(BaseModel):
     note: str = Field(min_length=1, max_length=1000)
+
+
+class ApplyIn(NoteIn):
+    order_id: uuid.UUID
 
 
 class AdminOrderOut(BaseModel):
@@ -327,6 +332,37 @@ async def resolve_payment(
         if await session.get(PaymentEvent, payment_id) is None:
             raise not_found("Payment")
         raise invalid_state("Only unresolved flagged payments can be resolved.")
+    [out] = await _payments_out(session, [event])
+    await session.commit()
+    return out
+
+
+@router.post("/payments/{payment_id}/apply", response_model=AdminPaymentOut)
+async def apply_payment(
+    payment_id: uuid.UUID, body: ApplyIn, session: AsyncSession = Depends(get_session)
+) -> AdminPaymentOut:
+    """An UNMATCHED transfer whose order the admin identified (a mistyped reference) is
+    applied to that order exactly as if its reference had matched."""
+    if await session.get(Order, body.order_id) is None:
+        raise not_found("Order")
+    # Conditional, so two admins applying the same transfer cannot both succeed.
+    event = await session.scalar(
+        update(PaymentEvent)
+        .where(
+            PaymentEvent.id == payment_id,
+            PaymentEvent.outcome == "UNMATCHED",
+            PaymentEvent.resolved_at.is_(None),
+        )
+        .values(order_id=body.order_id, resolution_note=body.note)
+        .returning(PaymentEvent)
+    )
+    if event is None:
+        if await session.get(PaymentEvent, payment_id) is None:
+            raise not_found("Payment")
+        raise invalid_state("Only unresolved UNMATCHED payments can be applied to an order.")
+    # The outcome decides what happens next, as for a webhook: CONFIRMED or LATE_CONFIRMED
+    # leaves the queue, OVERPAID or DUPLICATE_PAYMENT stays flagged for a refund.
+    event.outcome = await confirm_payment(session, body.order_id)
     [out] = await _payments_out(session, [event])
     await session.commit()
     return out

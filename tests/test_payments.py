@@ -15,7 +15,7 @@ import httpx
 from sqlalchemy import func, select, update
 
 from app.db import SessionLocal
-from app.models import Hold, Outbox, PaymentEvent, Show, ShowSeat, Ticket
+from app.models import Hold, Order, Outbox, PaymentEvent, Show, ShowSeat, Ticket
 from app.payments import router as payments
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map, statuses
@@ -441,6 +441,42 @@ async def test_unmatched_and_duplicate_payments_are_flagged(client, make_user, p
     assert [p["outcome"] for p in remaining] == ["DUPLICATE_PAYMENT"]
     everything = await client.get("/admin/payments", params={"flagged": False}, headers=admin_h)
     assert len(everything.json()["items"]) == 3
+
+
+async def test_admin_applies_a_mistyped_transfer_to_its_order(client, make_user, published):
+    show, admin_h = published["show_id"], published["admin"]
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+    typo = order["payment"]["reference"][:-1] + "0"  # 0 is never in a reference
+    await webhook(client, order["total"], f"{typo} chuyen tien")
+    [flagged] = (await client.get("/admin/payments", headers=admin_h)).json()["items"]
+    assert flagged["outcome"] == "UNMATCHED"
+
+    url = f"/admin/payments/{flagged['id']}/apply"
+    body = {"order_id": order["id"], "note": "Customer typed 0 for the last character"}
+    r = await client.post(url, json=body, headers=admin_h)
+    assert r.status_code == 200, r.text
+    assert (r.json()["outcome"], r.json()["order_id"]) == ("CONFIRMED", order["id"])
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PAID"
+    paid = select(func.count()).select_from(Outbox).where(Outbox.event_type == "OrderPaid")
+    assert await db(paid) == 1  # the ticket is issued as for any other payment
+    assert (await client.get("/admin/payments", headers=admin_h)).json()["items"] == []
+    assert (await client.post(url, json=body, headers=admin_h)).status_code == 409
+
+
+async def test_confirm_payment_reads_the_order_it_locks(client, make_user, show):
+    """A caller that already loaded the order must not act on a stale PENDING after another
+    transfer paid it: that would sell the order twice and issue its tickets twice."""
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+    async with SessionLocal() as session:
+        loaded = await session.get(Order, uuid.UUID(order["id"]))
+        assert loaded.status == "PENDING"
+        await pay(client, order)  # meanwhile the customer's own transfer pays it
+        assert await payments.confirm_payment(session, loaded.id) == "DUPLICATE_PAYMENT"
+        await session.rollback()
 
 
 async def test_reconciliation_recovers_50_dropped_webhooks(client, make_user, monkeypatch):

@@ -112,6 +112,7 @@ Every error uses the same body:
 | POST | `/admin/orders/{order_id}/resolve` | Admin | US-22 |
 | GET | `/admin/payments` | Admin | US-22 |
 | POST | `/admin/payments/{payment_id}/resolve` | Admin | US-22 |
+| POST | `/admin/payments/{payment_id}/apply` | Admin | US-22 |
 | POST | `/admin/venues` | Admin | US-03 |
 | PATCH | `/admin/users/{user_id}` | Admin | US-06 |
 
@@ -524,6 +525,7 @@ Called by SePay when money arrives in the linked bank account. Not called by cli
 | `POST /admin/orders/{order_id}/resolve` | `NEEDS_REVIEW → RESOLVED`. Body `{ "note": "..." }` |
 | `GET /admin/payments?flagged=true` | Unresolved `UNMATCHED`, `DUPLICATE_PAYMENT` and `OVERPAID` payments. Each carries `refund_amount`: the whole transfer, or for `OVERPAID` only the surplus over the order total |
 | `POST /admin/payments/{payment_id}/resolve` | Marks a flagged payment as handled. Body `{ "note": "..." }` |
+| `POST /admin/payments/{payment_id}/apply` | Applies an unresolved `UNMATCHED` payment to the order the admin identified, for a customer who mistyped the reference. Body `{ "order_id": "...", "note": "..." }`. Processed exactly like a webhook for that order, and the new `outcome` is returned. `409 INVALID_STATE` if the payment is not an unresolved `UNMATCHED` one |
 | `POST /admin/venues` | Creates a venue and its seat map |
 | `PATCH /admin/users/{user_id}` | Changes a user's role |
 

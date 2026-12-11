@@ -137,6 +137,7 @@ As an admin, I want unusual payments flagged so that no customer loses money sil
 - If the payment reference matches no order, the payment is stored and flagged for review.
 - If a second, separate transfer arrives for an order that is already `PAID`, the order stays `PAID` and the extra payment is flagged for refund.
 - Admins can list flagged orders and flagged payments, and mark each one as refunded or resolved.
+- An admin who identifies the order of an unmatched payment (a mistyped reference) can apply it to that order. It is then processed as if the reference had matched.
 
 **US-23: Reconcile missing webhooks**
 As the system, I want to check with the gateway when a webhook never arrives so that paid orders are not lost.

@@ -151,7 +151,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 104 | DB lỗi giữa chừng | ✅ Trả 500, không ghi gì. SePay gửi lại và xử lý bình thường | — |
 | 105 | Mã thanh toán viết thường trong nội dung | ✅ Chuyển thành chữ hoa trước khi tìm | — |
 | 106 | Ngân hàng chèn dấu cách hoặc gạch ngang, hoặc khách gõ `EVH ABC 1234` | ✅ (đã sửa) Tìm mã trong nội dung gốc trước. Không thấy thì bỏ mọi ký tự không phải chữ và số rồi tìm lại. Áp dụng cho cả webhook và đối soát | — |
-| 107 | ⚠️ Khách gõ sai mã, ví dụ `0` thay cho `O` | `UNMATCHED`, cần admin xử lý | Xem mục #134 |
+| 107 | Khách gõ sai mã, ví dụ `0` thay cho `O` | ✅ `UNMATCHED`. Admin gắn giao dịch vào đúng đơn, xem #134 | — |
 | 108 | Webhook SePay đặt "Tất cả tài khoản" và tiền vào một tài khoản khác | ✅ (đã sửa) Chỉ nhận giao dịch khi `BANK_ACCOUNT_NUMBER` trùng `accountNumber` (tài khoản chính) hoặc `subAccount` (VA). Giao dịch khác bị bỏ qua, ghi log và vẫn trả 200. Đối soát lọc theo `account_number` khi gọi API, nhưng **chưa kiểm chứng** bộ lọc này có khớp với số VA không (cần token) | — |
 | 109 | App, tunnel hoặc server sập khi SePay gọi | SePay gửi lại (nếu đã bật). Nếu vẫn hỏng thì đối soát bù (cần token) | Ở dev không có token, nên đơn sẽ hết hạn rồi đi theo luồng chuyển khoản muộn |
 
@@ -193,7 +193,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 131 | Xem đơn `NEEDS_REVIEW` hoặc `NEEDS_REFUND`, kèm `amount_received` | ✅ (đã test thật) | — |
 | 132 | Hoàn tiền, hoặc đóng đơn kèm ghi chú | ✅ Xử lý lần 2 nhận 409 | — |
 | 133 | Xem và đóng giao dịch `UNMATCHED` hoặc `DUPLICATE_PAYMENT` | ✅ (đã test thật) | — |
-| 134 | ⚠️ **Khách gõ sai mã, admin biết đơn nào là đúng** | Admin không có cách gắn giao dịch vào đơn rồi phát vé. Chỉ ghi chú được | Thêm `POST /admin/payments/{id}/apply {order_id}` gọi `confirm_payment` |
+| 134 | **Khách gõ sai mã, admin biết đơn nào là đúng** | ✅ (đã sửa) `POST /admin/payments/{id}/apply {order_id, note}` gắn giao dịch `UNMATCHED` vào đơn rồi xử lý như webhook: đủ tiền thì `PAID` và phát vé, dư thì `OVERPAID`, đơn đã hết hạn thì đi theo luồng chuyển muộn. Hai admin cùng gắn thì chỉ một người thành công | — |
 | 135 | ⚠️ Khách chuyển thiếu 1.000 đ, admin muốn chấp nhận | Không làm được, vì ghế đã nhả và không có nút "chấp nhận" | Thêm thao tác chấp nhận nếu ghế còn trống |
 | 136 | ⚠️ Hoàn tiền | Chỉ ghi trạng thái. Admin phải tự chuyển khoản và tự hỏi khách số tài khoản | SePay chỉ đọc giao dịch tiền vào, không chuyển tiền ra. Muốn tự động cần cổng thanh toán có API hoàn tiền |
 
@@ -248,7 +248,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 1. ~~**#127:** API SePay lỗi khiến ghế bị giữ vô thời hạn.~~ Đã sửa.
 2. ~~**#152:** Vé show này soát được ở show khác cùng sự kiện.~~ Đã sửa.
 3. ~~**#112, #113:** Chuyển dư mất ghế, chuyển bù phải hoàn hai lần.~~ Đã sửa.
-4. **#134:** Admin không gắn được giao dịch sai mã vào đơn.
+4. ~~**#134:** Admin không gắn được giao dịch sai mã vào đơn.~~ Đã sửa.
 5. ~~**#120, #93:** Bán vé cho show đã diễn.~~ Đã sửa.
 6. ~~**#108:** Không kiểm tra tài khoản nhận tiền.~~ Đã sửa.
 7. ~~**#106:** Ngân hàng chèn dấu cách vào mã thanh toán.~~ Đã sửa.

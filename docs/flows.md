@@ -91,7 +91,7 @@ stateDiagram-v2
 | From | To | Triggered by | Story |
 | --- | --- | --- | --- |
 | (new) | `PENDING` | Checkout, with a unique payment reference and an idempotency key | US-20 |
-| `PENDING` | `PAID` | `confirm_payment`, once the transfers for the order reach its total. A surplus is flagged as `OVERPAID` on the transfer that crossed it | US-21, US-22, US-23 |
+| `PENDING` | `PAID` | `confirm_payment`, once the transfers for the order reach its total. A surplus is flagged as `OVERPAID` on the transfer that crossed it. An admin applying an `UNMATCHED` transfer to the order goes through the same function | US-21, US-22, US-23 |
 | `PENDING` | `NEEDS_REVIEW` | Reconciliation expires the order after 3 extensions with only part of the total received | US-22, US-23 |
 | `PENDING` | `EXPIRED` | Reconciliation finds no transfer after 3 extensions | US-23 |
 | `EXPIRED` | `PAID` | Late transfer before the show starts, the seats are still free and the 8-ticket limit still holds | US-22 |

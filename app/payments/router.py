@@ -277,7 +277,14 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
     reconciliation and with another transfer for the same order, so each one sums the
     transfers committed before it.
     """
-    order = await session.scalar(select(Order).where(Order.id == order_id).with_for_update())
+    # populate_existing: a caller that already loaded the order would otherwise get its
+    # stale copy back, and could sell an order another transfer has just paid.
+    order = await session.scalar(
+        select(Order)
+        .where(Order.id == order_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if order.status not in ("PENDING", "EXPIRED"):
         # Already paid or flagged: this is a second, separate transfer. Refunded by hand.
         return "DUPLICATE_PAYMENT"

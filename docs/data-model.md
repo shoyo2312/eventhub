@@ -239,7 +239,7 @@ Every webhook and reconciliation result from SePay, stored before processing. Th
 
 UNIQUE (`provider`, `provider_transaction_id`). A duplicate webhook for the same transaction fails this constraint (`INSERT ... ON CONFLICT DO NOTHING`), so it changes nothing (US-21).
 
-`DUPLICATE_PAYMENT` is a different case: a second, separate transfer for an order that is already `PAID`, for example a customer who pays twice. The order stays `PAID`, and the payment is flagged for a manual refund (US-22). `UNMATCHED` and `DUPLICATE_PAYMENT` have no order to put in `NEEDS_REFUND`, so admins resolve them on this table.
+`DUPLICATE_PAYMENT` is a different case: a second, separate transfer for an order that is already `PAID`, for example a customer who pays twice. The order stays `PAID`, and the payment is flagged for a manual refund (US-22). `UNMATCHED` and `DUPLICATE_PAYMENT` have no order to put in `NEEDS_REFUND`, so admins resolve them on this table. An admin who identifies the order of an `UNMATCHED` payment applies it instead: `order_id` is set and the payment goes through `confirm_payment`, which replaces its `outcome`.
 
 Transfers for the same order add up (US-22). `UNDERPAID` marks a transfer that left the order short of its total while it was still `PENDING`. It is not flagged, because the customer can still top up. `OVERPAID` marks the transfer that took the order past its total: the order is `PAID`, and the payment is flagged so an admin refunds the surplus, which is the order's transfers minus its total.
 
