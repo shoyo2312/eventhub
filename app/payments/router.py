@@ -76,6 +76,10 @@ class SepayTransfer(BaseModel):
     transferType: str  # noqa: N815  SePay's field name
     transferAmount: int = Field(ge=0)  # noqa: N815
     content: str = ""
+    # The main account, and the virtual account the money landed in, if any. BIDV personal
+    # accounts report transfers only through a virtual account.
+    accountNumber: str  # noqa: N815
+    subAccount: str | None = None  # noqa: N815
 
 
 def _new_reference() -> str:
@@ -395,7 +399,11 @@ async def sepay_webhook(request: Request, session: AsyncSession = Depends(get_se
         transfer = SepayTransfer.model_validate_json(body)
     except ValidationError as exc:
         raise validation_error("Webhook body is invalid.") from exc
-    if transfer.transferType == "in":
+    ours = settings.bank_account_number in (transfer.accountNumber, transfer.subAccount)
+    if transfer.transferType == "in" and not ours:
+        # A webhook set to "all accounts" also reports money paid into other accounts.
+        log.warning("SePay transaction %s went to another account; ignored", transfer.id)
+    elif transfer.transferType == "in":
         outcome = await record_payment(
             session, str(transfer.id), transfer.transferAmount, transfer.content, json.loads(body)
         )

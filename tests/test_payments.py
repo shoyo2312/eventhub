@@ -25,13 +25,24 @@ SECRET = "test-webhook-secret"
 _transaction_ids = itertools.count(90_000)
 
 
-async def webhook(client, amount, content, transaction_id=None, *, age=0, secret=SECRET):
+async def webhook(
+    client,
+    amount,
+    content,
+    transaction_id=None,
+    *,
+    age=0,
+    secret=SECRET,
+    account="0123456789",
+    sub_account=None,
+):
     body = json.dumps(
         {
             "id": transaction_id or next(_transaction_ids),
             "gateway": "MBBank",
             "transactionDate": "2026-12-20 19:08:33",
-            "accountNumber": "0123456789",
+            "accountNumber": account,
+            "subAccount": sub_account,
             "code": None,
             "content": content,
             "transferType": "in",
@@ -253,6 +264,23 @@ async def test_reference_split_by_spaces_or_dashes_still_matches(client, make_us
     await webhook(client, order["total"], f"MBVCB.123 {ref[:3]} {ref[3:6]}-{ref[6:]} chuyen tien")
     r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
     assert r["status"] == "PAID"
+
+
+async def test_only_transfers_into_our_account_count(client, make_user, show):
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+    reference = order["payment"]["reference"]
+
+    # A webhook set to "all accounts" also reports money paid into another account.
+    r = await webhook(client, order["total"], reference, account="9999999999")
+    assert r.json() == {"success": True}
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PENDING"
+    assert await db(select(func.count()).select_from(PaymentEvent)) == 0
+
+    # BIDV: the money lands in our virtual account, under another main account number.
+    await webhook(client, order["total"], reference, account="9999999999", sub_account="0123456789")
+    assert (await client.get(f"/orders/{order['id']}", headers=h)).json()["status"] == "PAID"
 
 
 async def test_surplus_sells_the_seats_and_flags_only_the_surplus(client, make_user, published):

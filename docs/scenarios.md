@@ -134,7 +134,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 92 | Mã thanh toán sinh ra bị trùng | ✅ Thử lại tối đa 5 lần. Xác suất trùng gần như bằng 0 (32^7 ≈ 34 tỷ mã) | — |
 | 93 | ⚠️ Show sắp diễn: giữ ghế lúc 19:55, thanh toán lúc 20:03 cho show 20:00 | Không kiểm tra giờ diễn khi tạo đơn hay khi xác nhận thanh toán | Chặn tạo đơn khi show đã bắt đầu |
 | 94 | ⚠️ `vietqr.app` bị lỗi | Ảnh QR không hiện, khách vẫn chuyển tay được | Tự tạo QR bằng `segno` theo chuẩn EMVCo |
-| 95 | ⚠️ Cấu hình sai `BANK_ACCOUNT_NUMBER` hoặc `BANK_CODE` | Khách chuyển nhầm tài khoản và **mất tiền thật**. Code chỉ kiểm tra biến có giá trị hay không | Kiểm tra bằng một giao dịch thật 1.000 đ trước khi mở bán |
+| 95 | ⚠️ Cấu hình sai `BANK_ACCOUNT_NUMBER` hoặc `BANK_CODE` | Khách chuyển nhầm tài khoản và **mất tiền thật**. Code chỉ kiểm tra biến có giá trị hay không. Tài khoản BIDV cá nhân chỉ báo biến động số dư qua tài khoản ảo (VA) (đã thử ở Test mode), nên nếu điền số tài khoản chính thì khách vẫn chuyển được tiền nhưng đơn không bao giờ được xác nhận | Với BIDV, điền **số VA** vào `BANK_ACCOUNT_NUMBER`. Kiểm tra bằng một giao dịch thật 1.000 đ trước khi mở bán, xem tên người nhận trong app ngân hàng |
 
 ## 8. Webhook SePay (`POST /payments/sepay/webhook`)
 
@@ -152,7 +152,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 105 | Mã thanh toán viết thường trong nội dung | ✅ Chuyển thành chữ hoa trước khi tìm | — |
 | 106 | Ngân hàng chèn dấu cách hoặc gạch ngang, hoặc khách gõ `EVH ABC 1234` | ✅ (đã sửa) Tìm mã trong nội dung gốc trước. Không thấy thì bỏ mọi ký tự không phải chữ và số rồi tìm lại. Áp dụng cho cả webhook và đối soát | — |
 | 107 | ⚠️ Khách gõ sai mã, ví dụ `0` thay cho `O` | `UNMATCHED`, cần admin xử lý | Xem mục #134 |
-| 108 | ⚠️ Webhook SePay đặt "Tất cả tài khoản" và tiền vào một tài khoản khác | Code không kiểm tra `accountNumber`, nên giao dịch có mã `EVH…` vẫn xác nhận đơn | So sánh `accountNumber` hoặc `subAccount` với tài khoản đã cấu hình |
+| 108 | Webhook SePay đặt "Tất cả tài khoản" và tiền vào một tài khoản khác | ✅ (đã sửa) Chỉ nhận giao dịch khi `BANK_ACCOUNT_NUMBER` trùng `accountNumber` (tài khoản chính) hoặc `subAccount` (VA). Giao dịch khác bị bỏ qua, ghi log và vẫn trả 200. Đối soát lọc theo `account_number` khi gọi API, nhưng **chưa kiểm chứng** bộ lọc này có khớp với số VA không (cần token) | — |
 | 109 | App, tunnel hoặc server sập khi SePay gọi | SePay gửi lại (nếu đã bật). Nếu vẫn hỏng thì đối soát bù (cần token) | Ở dev không có token, nên đơn sẽ hết hạn rồi đi theo luồng chuyển khoản muộn |
 
 ## 9. Xác nhận thanh toán (`confirm_payment`): các tình huống về tiền
@@ -250,7 +250,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 3. ~~**#112, #113:** Chuyển dư mất ghế, chuyển bù phải hoàn hai lần.~~ Đã sửa.
 4. **#134:** Admin không gắn được giao dịch sai mã vào đơn.
 5. **#120, #93:** Bán vé cho show đã diễn.
-6. **#108:** Không kiểm tra tài khoản nhận tiền.
+6. ~~**#108:** Không kiểm tra tài khoản nhận tiền.~~ Đã sửa.
 7. ~~**#106:** Ngân hàng chèn dấu cách vào mã thanh toán.~~ Đã sửa.
 
 **Trải nghiệm người dùng:** #80 (đổi ghế sau khi checkout), #121 (báo khách khi đơn có vấn đề), #24 (đổi role làm mất quyền xem vé), #140 và #143 (email và worker không có giám sát).

@@ -499,7 +499,7 @@ Called by SePay when money arrives in the linked bank account. Not called by cli
 
 **Verification.** The request is signed with HMAC-SHA256 using a secret from the environment. The signature is checked over the raw request bytes, before parsing JSON. Requests with a timestamp older than 5 minutes are rejected to stop replays. A failed check returns `401 INVALID_SIGNATURE` and changes nothing. Exact header and field names follow SePay's webhook documentation and are confirmed in their sandbox before going live.
 
-**Fields used.** SePay's transaction ID (stored as `provider_transaction_id`), the transfer direction (only incoming money is processed), the amount, and the transfer content (where the payment reference is found, even when split by spaces or dashes).
+**Fields used.** SePay's transaction ID (stored as `provider_transaction_id`), the transfer direction (only incoming money is processed), the amount, the receiving account, and the transfer content (where the payment reference is found, even when split by spaces or dashes). Money into any account other than `BANK_ACCOUNT_NUMBER` is ignored with `200`. The number is compared with both `accountNumber` and `subAccount`, because BIDV personal accounts report transfers only through a virtual account, whose number SePay sends in `subAccount`.
 
 **Processing**, in one transaction:
 
