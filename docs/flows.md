@@ -44,7 +44,7 @@ stateDiagram-v2
     PAYING --> PAYING: not paid in full yet, deadline plus 2 minutes
     PAYING --> CONFIRMED: transfers reach the total
     PAYING --> EXPIRED: not paid in full after 3 extensions
-    EXPIRED --> CONFIRMED: late transfer, seats free, within limit
+    EXPIRED --> CONFIRMED: late transfer before the show, seats free, within limit
     CONFIRMED --> [*]
     RELEASED --> [*]
     EXPIRED --> [*]
@@ -59,7 +59,7 @@ stateDiagram-v2
 | `PAYING` | `PAYING` | Reconciliation finds no transfer yet, or only part of the total. Deadline plus 2 minutes, at most 3 times | US-22, US-23 |
 | `PAYING` | `CONFIRMED` | `confirm_payment` from the webhook or reconciliation, once the transfers reach the total | US-21, US-23 |
 | `PAYING` | `EXPIRED` | Not paid in full after 3 extensions | US-22, US-23 |
-| `EXPIRED` | `CONFIRMED` | Late transfer, the seats are still free and the 8-ticket limit still holds | US-22 |
+| `EXPIRED` | `CONFIRMED` | Late transfer before the show starts, the seats are still free and the 8-ticket limit still holds | US-22 |
 
 Notes:
 
@@ -77,8 +77,8 @@ stateDiagram-v2
     PENDING --> PAID: transfers reach the total
     PENDING --> NEEDS_REVIEW: part paid, 3 extensions pass
     PENDING --> EXPIRED: no transfer after 3 extensions
-    EXPIRED --> PAID: late transfer, seats free, within limit
-    EXPIRED --> NEEDS_REFUND: late transfer, seats gone or over limit
+    EXPIRED --> PAID: late transfer before the show, seats free, within limit
+    EXPIRED --> NEEDS_REFUND: late transfer, show started, seats gone or over limit
     EXPIRED --> NEEDS_REVIEW: late transfer, short of the total
     NEEDS_REVIEW --> REFUNDED: admin refunds
     NEEDS_REVIEW --> RESOLVED: admin closes without refund
@@ -94,8 +94,8 @@ stateDiagram-v2
 | `PENDING` | `PAID` | `confirm_payment`, once the transfers for the order reach its total. A surplus is flagged as `OVERPAID` on the transfer that crossed it | US-21, US-22, US-23 |
 | `PENDING` | `NEEDS_REVIEW` | Reconciliation expires the order after 3 extensions with only part of the total received | US-22, US-23 |
 | `PENDING` | `EXPIRED` | Reconciliation finds no transfer after 3 extensions | US-23 |
-| `EXPIRED` | `PAID` | Late transfer, the seats are still free and the 8-ticket limit still holds | US-22 |
-| `EXPIRED` | `NEEDS_REFUND` | Late transfer, but the seats are sold or the limit would be exceeded | US-22 |
+| `EXPIRED` | `PAID` | Late transfer before the show starts, the seats are still free and the 8-ticket limit still holds | US-22 |
+| `EXPIRED` | `NEEDS_REFUND` | Late transfer, but the show has started, the seats are sold or the limit would be exceeded | US-22 |
 | `EXPIRED` | `NEEDS_REVIEW` | Late transfer short of the order total | US-22 |
 | `NEEDS_REVIEW` | `REFUNDED` | Admin marks the money as returned | US-22 |
 | `NEEDS_REVIEW` | `RESOLVED` | Admin closes the case without a refund | US-22 |

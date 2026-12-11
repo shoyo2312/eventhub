@@ -27,8 +27,14 @@ from app.auth.security import require_role
 from app.booking.router import TICKET_LIMIT, lock_customer_show
 from app.config import LOCAL_TZ, settings
 from app.db import SessionLocal, get_session
-from app.errors import AppError, idempotency_key_reused, not_found, validation_error
-from app.models import Hold, HoldSeat, Order, Outbox, PaymentEvent, ShowSeat, User
+from app.errors import (
+    AppError,
+    idempotency_key_reused,
+    invalid_state,
+    not_found,
+    validation_error,
+)
+from app.models import Hold, HoldSeat, Order, Outbox, PaymentEvent, Show, ShowSeat, User
 from app.schemas import LocalDatetime
 from app.ticketing.router import TicketOut, order_tickets
 
@@ -95,6 +101,11 @@ def _find_reference(content: str) -> str | None:
     return match and match.group()
 
 
+async def _show_started(session: AsyncSession, show_id: uuid.UUID) -> bool:
+    starts_at = await session.scalar(select(Show.starts_at).where(Show.id == show_id))
+    return starts_at <= datetime.now(UTC)
+
+
 async def _received(session: AsyncSession, order_id: uuid.UUID) -> int:
     """Sum of every transfer recorded for an order."""
     total = select(func.coalesce(func.sum(PaymentEvent.amount), 0))
@@ -150,6 +161,8 @@ async def create_order(
     hold = await session.get(Hold, body.hold_id)
     if hold is None or hold.user_id != user.id:
         raise not_found("Hold")
+    if await _show_started(session, hold.show_id):  # held before the start, paid after
+        raise invalid_state("This show has already started.")
 
     # HELD → PAYING. Competes with the cleanup job and with a second checkout on the same row.
     started = await session.scalar(
@@ -296,7 +309,12 @@ async def confirm_payment(session: AsyncSession, order_id: uuid.UUID) -> str:
         return surplus or "CONFIRMED"
 
     # Late transfer: the hold expired and its seats were released. Sell the seats it asked
-    # for if they are still free and the customer stays within the limit.
+    # for if the show has not started, they are still free and the customer stays within
+    # the limit. (A PENDING order paid before its deadline is sold even if the show has
+    # just started: its seats were held for it.)
+    if await _show_started(session, order.show_id):
+        order.status = "NEEDS_REFUND"
+        return "NEEDS_REFUND"
     await lock_customer_show(session, order.user_id, order.show_id)
     hold = await session.get(Hold, order.hold_id)
     taken = await session.scalar(

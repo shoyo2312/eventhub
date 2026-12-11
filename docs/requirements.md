@@ -133,7 +133,7 @@ As an admin, I want unusual payments flagged so that no customer loses money sil
 - If the order is still short when it expires, it becomes `NEEDS_REVIEW` and the seats return to sale. A late transfer short of the total also makes the order `NEEDS_REVIEW`.
 - If the transfers exceed the total, the order is confirmed and only the surplus is flagged for refund.
 - If a transfer arrives after the hold expired, and the seats are still available and the customer is still within the 8-ticket limit, the order is confirmed. The seats to sell are the ones the hold originally asked for.
-- If a transfer arrives after the hold expired, and the seats were sold to someone else or confirming would exceed the 8-ticket limit, the order becomes `NEEDS_REFUND`.
+- If a transfer arrives after the hold expired, and the show has started, the seats were sold to someone else or confirming would exceed the 8-ticket limit, the order becomes `NEEDS_REFUND`.
 - If the payment reference matches no order, the payment is stored and flagged for review.
 - If a second, separate transfer arrives for an order that is already `PAID`, the order stays `PAID` and the extra payment is flagged for refund.
 - Admins can list flagged orders and flagged payments, and mark each one as refunded or resolved.

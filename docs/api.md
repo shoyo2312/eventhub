@@ -459,6 +459,7 @@ Header: `Idempotency-Key` (required).
 | --- | --- |
 | Hold is `HELD` and not expired | `201`, hold moves to `PAYING`, deadline now plus 5 minutes |
 | Hold expired | `410 HOLD_EXPIRED` |
+| Show has already started | `409 INVALID_STATE` |
 | Hold already has an order, different `Idempotency-Key` | `409 ORDER_ALREADY_EXISTS`, `details.order_id` gives it |
 | Same `Idempotency-Key` as an earlier checkout | The original `201` response |
 

@@ -15,7 +15,7 @@ import httpx
 from sqlalchemy import func, select, update
 
 from app.db import SessionLocal
-from app.models import Hold, Outbox, PaymentEvent, Ticket
+from app.models import Hold, Outbox, PaymentEvent, Show, ShowSeat, Ticket
 from app.payments import router as payments
 from app.ticketing import router as ticketing
 from tests.test_booking import hold, seat_map, statuses
@@ -89,6 +89,16 @@ async def overdue(hold_id, extensions=0) -> None:
             update(Hold)
             .where(Hold.id == hold_id)
             .values(expires_at=datetime.now(UTC) - timedelta(seconds=1), extensions=extensions)
+        )
+        await session.commit()
+
+
+async def start_show(show_id) -> None:
+    async with SessionLocal() as session:
+        await session.execute(
+            update(Show)
+            .where(Show.id == show_id)
+            .values(starts_at=datetime.now(UTC) - timedelta(minutes=1), sale_starts_at=None)
         )
         await session.commit()
 
@@ -369,6 +379,31 @@ async def test_late_transfer_sells_seats_only_if_still_free(client, make_user, s
     assert (await statuses(client, show))[:2] == ["SOLD", "HELD"]
     outcomes = await db(select(func.array_agg(PaymentEvent.outcome)))
     assert sorted(outcomes) == ["LATE_CONFIRMED", "NEEDS_REFUND"]
+
+
+async def test_a_show_that_has_started_sells_nothing(client, make_user, show, monkeypatch):
+    no_transfers(monkeypatch)
+    _, a_h = await make_user()
+    _, b_h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    late = await checkout(client, a_h, show, seats[:1])
+    await overdue(late["hold_id"], extensions=3)
+    await payments.reconcile_payments()
+    r = await hold(client, b_h, show, seats[1:2])
+    assert r.status_code == 201, r.text
+    await start_show(show)
+
+    # Seats held at 19:55 cannot be checked out at 20:03 for a show at 20:00 (#93).
+    headers = b_h | {"Idempotency-Key": str(uuid.uuid4())}
+    r = await client.post("/orders", json={"hold_id": r.json()["id"]}, headers=headers)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "INVALID_STATE")
+
+    # Money for an expired order arrives once the show has started: refunded, not sold (#120).
+    await pay(client, late)
+    r = await client.get(f"/orders/{late['id']}", headers=a_h)
+    assert r.json()["status"] == "NEEDS_REFUND"
+    seat = select(ShowSeat.status).where(ShowSeat.show_id == show, ShowSeat.seat_id == seats[0])
+    assert await db(seat) == "AVAILABLE"
 
 
 async def test_late_transfer_respects_ticket_limit(client, make_user, show, monkeypatch):

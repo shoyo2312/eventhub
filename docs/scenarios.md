@@ -132,7 +132,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 90 | Tạo đơn đúng lúc worker đang cho lượt giữ hết hạn | ✅ UPDATE có điều kiện nên chỉ một bên thắng | — |
 | 91 | Lượt giữ của người khác | ✅ 404 | — |
 | 92 | Mã thanh toán sinh ra bị trùng | ✅ Thử lại tối đa 5 lần. Xác suất trùng gần như bằng 0 (32^7 ≈ 34 tỷ mã) | — |
-| 93 | ⚠️ Show sắp diễn: giữ ghế lúc 19:55, thanh toán lúc 20:03 cho show 20:00 | Không kiểm tra giờ diễn khi tạo đơn hay khi xác nhận thanh toán | Chặn tạo đơn khi show đã bắt đầu |
+| 93 | Show sắp diễn: giữ ghế lúc 19:55, thanh toán lúc 20:03 cho show 20:00 | ✅ (đã sửa) `POST /orders` trả 409 `INVALID_STATE` khi show đã bắt đầu. Ghế được giữ tới khi lượt giữ hết hạn | — |
 | 94 | ⚠️ `vietqr.app` bị lỗi | Ảnh QR không hiện, khách vẫn chuyển tay được | Tự tạo QR bằng `segno` theo chuẩn EMVCo |
 | 95 | ⚠️ Cấu hình sai `BANK_ACCOUNT_NUMBER` hoặc `BANK_CODE` | Khách chuyển nhầm tài khoản và **mất tiền thật**. Code chỉ kiểm tra biến có giá trị hay không. Tài khoản BIDV cá nhân chỉ báo biến động số dư qua tài khoản ảo (VA) (đã thử ở Test mode), nên nếu điền số tài khoản chính thì khách vẫn chuyển được tiền nhưng đơn không bao giờ được xác nhận | Với BIDV, điền **số VA** vào `BANK_ACCOUNT_NUMBER`. Kiểm tra bằng một giao dịch thật 1.000 đ trước khi mở bán, xem tên người nhận trong app ngân hàng |
 
@@ -169,7 +169,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 117 | Chuyển muộn khi khách đã mua thêm vé, vượt giới hạn 8 | ✅ `NEEDS_REFUND` | — |
 | 118 | Chuyển muộn trong lúc khách đang giữ ghế mới cho cùng show | ✅ Dùng chung khoá theo cặp (khách, show) nên không vượt giới hạn | — |
 | 119 | Webhook và đối soát cùng xác nhận một đơn | ✅ Khoá dòng đơn hàng nên chỉ một bên ghi | — |
-| 120 | ⚠️ Chuyển muộn **sau khi show đã diễn** | Vẫn bán ghế và phát vé cho show đã qua | Kiểm tra giờ diễn, nếu đã qua thì `NEEDS_REFUND` |
+| 120 | Chuyển muộn **sau khi show đã diễn** | ✅ (đã sửa) Đơn đã hết hạn mà tiền về sau giờ diễn thì `NEEDS_REFUND`, không bán ghế. Đơn còn `PENDING` (khách trả trong hạn) vẫn được bán dù show vừa bắt đầu, vì ghế đang giữ cho khách. Nhờ #93, trường hợp này trễ tối đa khoảng 11 phút | — |
 | 121 | ⚠️ Khách không được báo khi đơn rơi vào `NEEDS_REVIEW`, `NEEDS_REFUND` hoặc `EXPIRED` | Khách đã chuyển tiền mà không nhận được email nào | Thêm sự kiện outbox để gửi email báo "đang xử lý hoàn tiền" |
 
 ## 10. Đối soát (`reconcile_payments`, chạy mỗi 60 giây)
@@ -249,7 +249,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 2. ~~**#152:** Vé show này soát được ở show khác cùng sự kiện.~~ Đã sửa.
 3. ~~**#112, #113:** Chuyển dư mất ghế, chuyển bù phải hoàn hai lần.~~ Đã sửa.
 4. **#134:** Admin không gắn được giao dịch sai mã vào đơn.
-5. **#120, #93:** Bán vé cho show đã diễn.
+5. ~~**#120, #93:** Bán vé cho show đã diễn.~~ Đã sửa.
 6. ~~**#108:** Không kiểm tra tài khoản nhận tiền.~~ Đã sửa.
 7. ~~**#106:** Ngân hàng chèn dấu cách vào mã thanh toán.~~ Đã sửa.
 
