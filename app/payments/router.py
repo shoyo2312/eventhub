@@ -82,6 +82,15 @@ def _new_reference() -> str:
     return "EVH" + "".join(secrets.choice(_REF_ALPHABET) for _ in range(7))
 
 
+def _find_reference(content: str) -> str | None:
+    """The payment reference in a transfer's content, even when a bank or the customer split
+    it with spaces or dashes (`EVH ABC-1234`). The content as sent is searched first, so
+    stripping separators never joins other words onto the real reference."""
+    text = content.upper()
+    match = _REF_RE.search(text) or _REF_RE.search(re.sub(r"[^A-Z0-9]", "", text))
+    return match and match.group()
+
+
 async def _received(session: AsyncSession, order_id: uuid.UUID) -> int:
     """Sum of every transfer recorded for an order."""
     total = select(func.coalesce(func.sum(PaymentEvent.amount), 0))
@@ -336,9 +345,9 @@ async def record_payment(
     session: AsyncSession, transaction_id: str, amount: int, content: str, payload: dict
 ) -> str | None:
     """Stores one SePay transfer and applies it. Returns None for a transfer already stored."""
-    match = _REF_RE.search(content.upper())
-    order_id = match and await session.scalar(
-        select(Order.id).where(Order.payment_reference == match.group())
+    reference = _find_reference(content)
+    order_id = reference and await session.scalar(
+        select(Order.id).where(Order.payment_reference == reference)
     )
     # Stored before processing, in the same transaction. A repeat of the same SePay
     # transaction hits the unique constraint and changes nothing (US-21).
@@ -446,9 +455,9 @@ async def reconcile_payments() -> int:
     by_reference: dict[str, list[dict]] = {}
     for t in transfers:
         amount_in = Decimal(str(t.get("amount_in") or 0))
-        match = _REF_RE.search(str(t.get("transaction_content") or "").upper())
-        if amount_in > 0 and match:
-            by_reference.setdefault(match.group(), []).append(t)
+        reference = _find_reference(str(t.get("transaction_content") or ""))
+        if amount_in > 0 and reference:
+            by_reference.setdefault(reference, []).append(t)
 
     for order_id, reference, _, hold_id in due:
         async with SessionLocal() as session:

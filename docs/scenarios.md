@@ -150,7 +150,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 | 103 | Body không phải JSON hoặc thiếu trường | ✅ 422 | — |
 | 104 | DB lỗi giữa chừng | ✅ Trả 500, không ghi gì. SePay gửi lại và xử lý bình thường | — |
 | 105 | Mã thanh toán viết thường trong nội dung | ✅ Chuyển thành chữ hoa trước khi tìm | — |
-| 106 | ⚠️ Ngân hàng chèn dấu cách hoặc gạch ngang, hoặc khách gõ `EVH ABC 1234` | Không tìm ra mã nên bị `UNMATCHED` | Bỏ ký tự không phải chữ và số rồi mới tìm, hoặc dùng trường `code` của SePay (đã cấu hình mã `EVH`) |
+| 106 | Ngân hàng chèn dấu cách hoặc gạch ngang, hoặc khách gõ `EVH ABC 1234` | ✅ (đã sửa) Tìm mã trong nội dung gốc trước. Không thấy thì bỏ mọi ký tự không phải chữ và số rồi tìm lại. Áp dụng cho cả webhook và đối soát | — |
 | 107 | ⚠️ Khách gõ sai mã, ví dụ `0` thay cho `O` | `UNMATCHED`, cần admin xử lý | Xem mục #134 |
 | 108 | ⚠️ Webhook SePay đặt "Tất cả tài khoản" và tiền vào một tài khoản khác | Code không kiểm tra `accountNumber`, nên giao dịch có mã `EVH…` vẫn xác nhận đơn | So sánh `accountNumber` hoặc `subAccount` với tài khoản đã cấu hình |
 | 109 | App, tunnel hoặc server sập khi SePay gọi | SePay gửi lại (nếu đã bật). Nếu vẫn hỏng thì đối soát bù (cần token) | Ở dev không có token, nên đơn sẽ hết hạn rồi đi theo luồng chuyển khoản muộn |
@@ -251,7 +251,7 @@ Ký hiệu: ✅ code đã xử lý đúng. ⚠️ code chưa xử lý, hoặc c�
 4. **#134:** Admin không gắn được giao dịch sai mã vào đơn.
 5. **#120, #93:** Bán vé cho show đã diễn.
 6. **#108:** Không kiểm tra tài khoản nhận tiền.
-7. **#106:** Ngân hàng chèn dấu cách vào mã thanh toán.
+7. ~~**#106:** Ngân hàng chèn dấu cách vào mã thanh toán.~~ Đã sửa.
 
 **Trải nghiệm người dùng:** #80 (đổi ghế sau khi checkout), #121 (báo khách khi đơn có vấn đề), #24 (đổi role làm mất quyền xem vé), #140 và #143 (email và worker không có giám sát).
 

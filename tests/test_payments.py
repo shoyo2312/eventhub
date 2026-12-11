@@ -244,6 +244,17 @@ async def test_short_transfer_can_be_topped_up(client, make_user, show):
     assert sorted(outcomes) == ["CONFIRMED", "UNDERPAID"]
 
 
+async def test_reference_split_by_spaces_or_dashes_still_matches(client, make_user, show):
+    _, h = await make_user()
+    seats = [s["seat_id"] for s in await seat_map(client, show)]
+    order = await checkout(client, h, show, seats[:1])
+    ref = order["payment"]["reference"].lower()
+
+    await webhook(client, order["total"], f"MBVCB.123 {ref[:3]} {ref[3:6]}-{ref[6:]} chuyen tien")
+    r = (await client.get(f"/orders/{order['id']}", headers=h)).json()
+    assert r["status"] == "PAID"
+
+
 async def test_surplus_sells_the_seats_and_flags_only_the_surplus(client, make_user, published):
     show, admin_h = published["show_id"], published["admin"]
     _, h = await make_user()
